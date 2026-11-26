@@ -25,7 +25,7 @@ It is the first step of a simple workflow:
 - Writes the ticked cells into the **Unit Cells List** of the open project. Nothing is saved to disk until you save the project.
 - The calculation runs in a separate process: GSAS-II stays usable, and a **Cancel** button stops the search.
 
-**The interface is in French.** The dichotomy and trial-and-error engines are re-implementations of the principles of DICVOL and TREOR, **not the original programs**.
+The dichotomy and trial-and-error engines are re-implementations of the principles of DICVOL and TREOR, **not the original programs**.
 
 ## Requirements
 
@@ -55,7 +55,7 @@ Without Conograph, the three other methods still work.
 
 1. Download Conograph from the [Z-Code downloads page](https://z-code-software.com/downloads/) and unpack it in a folder of your choice. It can also be compiled from its source code.
 2. Note the full path of the **command-line** Conograph program. On Windows, the Z-Code installer provides several `.exe` files: use **`Conograph CUI.exe`** (by default `C:\Program Files (x86)\Conograph\Conograph CUI.exe`, found automatically), not `Conograph GUI.exe` or `PeakSearch CUI.exe`.
-3. The plugin finds it automatically if it is on the system path or if the `CONOGRAPH` environment variable points to it. Otherwise, type its path in the **Exécutable Conograph** field of the plugin window the first time. It is remembered afterwards.
+3. The plugin finds it automatically if it is on the system path or if the `CONOGRAPH` environment variable points to it. Otherwise, type its path in the **Conograph program** field of the plugin window the first time. It is remembered afterwards.
 
 ### Step 3: restart GSAS-II
 
@@ -68,8 +68,8 @@ Without Conograph, the three other methods still work.
    - zero shift;
    - tolerance on 2θ;
    - maximum duration of each search;
-   - quick or extended (*poussée*) Conograph search.
-4. Click OK. The methods run in parallel; you can cancel at any time.
+   - quick or thorough Conograph search.
+4. Click **Start the search**. The methods run in parallel; you can cancel at any time.
 5. Read the report, tick the cells to keep, and confirm. They appear in the **Unit Cells List** of the histogram.
 6. Save the project.
 
@@ -86,7 +86,7 @@ python g2_autoindex.py --help                            # all options
 
 - The dichotomy and trial-and-error engines do not handle triclinic cells. Use Conograph or GSAS-II for those.
 - Indexing depends on the quality of the peak positions. Impurity lines, or too few lines, can give wrong or no solutions. Always check the proposed cell, for example by a Le Bail fit.
-- Developed and used on macOS. Windows should work, but has not been tested yet. Feedback is welcome.
+- Developed on macOS and tested on Windows (with `Conograph CUI.exe`). Feedback is welcome.
 
 ## Credits and references
 

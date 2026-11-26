@@ -1,36 +1,36 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-g2_autoindex.py (v6) - Recherche de maille (indexation) multi-methodes a partir d'un projet GSAS-II (.gpx)
+g2_autoindex.py (v6) - Unit-cell search (indexing) with several methods, from a GSAS-II project (.gpx)
 
-Methodes, au choix (option --methods, ou question posee au lancement) :
-  c  conograph   : programme Conograph (executable externe, licence MIT), tous systemes, tres robuste
-  d  dichotomie  : reecriture en Python du principe de DICVOL (dichotomie par tranches de volume)
-  t  treor       : reecriture en Python du principe de TREOR (essai-erreur sur les raies de bas angle)
-  g  gsas        : moteur natif de GSAS-II (GSASIIindex, type SVD-Index) - lent, surtout en triclinique
-Les moteurs "dichotomie" et "treor" traitent du cubique au monoclinique (pas le triclinique) et ne
-sont pas les programmes originaux DICVOL / TREOR, mais des reecritures de leur principe.
+Methods to choose from (--methods option, or a question asked at start):
+  c  conograph   : the Conograph program (external executable, MIT licence), all crystal systems, very robust
+  d  dichotomy   : Python rewrite of the DICVOL principle (dichotomy over volume shells)
+  t  treor       : Python rewrite of the TREOR principle (trial-and-error on the low-angle lines)
+  g  gsas        : native GSAS-II engine (GSASIIindex, SVD-Index type) - slow, especially for triclinic
+The "dichotomy" and "treor" engines cover cubic to monoclinic (not triclinic). They are not the
+original DICVOL / TREOR programs, but rewrites of their principle.
 
-Le script lit les pics du projet (Index Peak List si elle est remplie, sinon Peak List), lance les
-methodes choisies en parallele, affine chaque maille candidate sur les pics, recalcule M20 / F20 de
-facon uniforme, compare les methodes entre elles, puis vous demande quelles mailles transmettre a
-GSAS-II (ecrites dans une COPIE du projet, dans la "Unit Cells List").
+The script reads the peaks of the project (Index Peak List if it is filled, otherwise Peak List), runs
+the chosen methods in parallel, refines each candidate cell on the peaks, recomputes M20 / F20 in the
+same way for all, compares the methods, then asks which cells to send to GSAS-II (written to a COPY
+of the project, in its "Unit Cells List").
 
-Usage :
-    python g2_autoindex.py projet.gpx                        (demande les methodes)
-    python g2_autoindex.py projet.gpx --methods c,d,t        (tout sauf GSAS-II)
-    python g2_autoindex.py projet.gpx --methods c --maxpeaks 25
+Usage:
+    python g2_autoindex.py project.gpx                        (asks for the methods)
+    python g2_autoindex.py project.gpx --methods c,d,t        (all but GSAS-II)
+    python g2_autoindex.py project.gpx --methods c --maxpeaks 25
 
-Dependances : numpy, scipy. GSAS-II n'est necessaire que pour la methode "gsas" et pour l'ecriture
-des mailles dans le projet.
-Conseil : des pics ajustes dans GSAS-II (Peak List > Peak fitting) donnent des mailles plus precises
-que des pics simplement pointes.
+Dependencies: numpy, scipy. GSAS-II is only needed for the "gsas" method and to write the cells
+into the project.
+Tip: peaks fitted in GSAS-II (Peak List > Peak fitting) give more accurate cells than peaks that
+were only picked.
 """
 import argparse, contextlib, io, json, multiprocessing, os, pickle, re, shutil, subprocess, sys, tempfile, time
 import numpy as np
 
 # --------------------------------------------------------------------------
-# 1. Lecture du .gpx (sans importer GSAS-II)
+# 1. Reading the .gpx (without importing GSAS-II)
 # --------------------------------------------------------------------------
 class _Stub(object):
     def __init__(self, *a, **k): pass
@@ -40,7 +40,7 @@ _SAFE = ('numpy', 'builtins', 'collections', 'copyreg', '_codecs')
 _BAD = ('eval', 'exec', 'open', '__import__', 'getattr', 'compile', 'system')
 
 class _Unpickler(pickle.Unpickler):
-    """N'instancie que des objets numpy / types de base ; tout le reste devient un objet inerte."""
+    """Only instantiates numpy objects / basic types; everything else becomes an inert object."""
     def find_class(self, module, name):
         if module.split('.')[0] in _SAFE and name not in _BAD:
             return pickle.Unpickler.find_class(self, module, name)
@@ -78,11 +78,11 @@ def get_wavelength(inst):
     if lam is None:
         lam = inst_val(inst, 'Lam1')
     if lam is None:
-        raise ValueError("Longueur d'onde introuvable dans les parametres instrumentaux")
+        raise ValueError("Wavelength not found in the instrument parameters")
     return float(lam)
 
 def fwhm_from_inst(inst, tth):
-    """Largeur a mi-hauteur (deg) d'apres U,V,W,X,Y de GSAS-II (centidegres)."""
+    """Full width at half maximum (deg) from the GSAS-II U,V,W,X,Y (centidegrees)."""
     th = np.radians(np.asarray(tth, float) / 2.)
     U, V, W = [float(inst_val(inst, k, 0.)) for k in 'UVW']
     X, Y = [float(inst_val(inst, k, 0.)) for k in 'XY']
@@ -94,18 +94,18 @@ def fwhm_from_inst(inst, tth):
     return np.clip(f / 100., 0.02, 1.0)
 
 def get_peaks(hist):
-    """Retourne (2theta, intensite, origine). Priorite a l'Index Peak List si elle contient des pics utilises."""
+    """Returns (2theta, intensity, origin). The Index Peak List is preferred if it contains used peaks."""
     ip = hist['ipeaks'][0] if hist['ipeaks'] else []
     rows = [p for p in ip if len(p) > 2 and p[2]]
     if len(rows) >= 5:
         return np.array([p[0] for p in rows], float), np.array([p[1] for p in rows], float), 'Index Peak List'
     pk = hist['peaks'].get('peaks', []) if isinstance(hist['peaks'], dict) else hist['peaks']
     if len(pk) < 5:
-        raise ValueError("Moins de 5 pics dans le projet : faites d'abord une recherche de pics dans GSAS-II")
+        raise ValueError("Fewer than 5 peaks in the project: run a peak search in GSAS-II first")
     return np.array([p[0] for p in pk], float), np.array([p[2] for p in pk], float), 'Peak List'
 
 # --------------------------------------------------------------------------
-# 2. Outils cristallographiques : positions calculees, M20, F20
+# 2. Crystallographic tools: calculated positions, M20, F20
 # --------------------------------------------------------------------------
 def cell_to_recip_metric(cell):
     a, b, c, al, be, ga = cell[:6]
@@ -122,7 +122,7 @@ _CENT = {'P': lambda h, k, l: np.ones(h.shape, bool),
          'R': lambda h, k, l: (-h + k + l) % 3 == 0}
 
 def calc_q(cell, qmax, cent='P'):
-    """Liste triee des Q = 1/d^2 distincts (a 1e-7 pres) jusqu'a qmax."""
+    """Sorted list of the distinct Q = 1/d^2 values (within 1e-7) up to qmax."""
     Gs, vol = cell_to_recip_metric(cell)
     a, b, c = cell[:3]
     dmin = 1. / np.sqrt(qmax)
@@ -141,7 +141,7 @@ def calc_q(cell, qmax, cent='P'):
     return uniq, vol
 
 def unindexed_peaks(cell, cent, tth_obs, lam, zero=0., tol_deg=0.05):
-    """Positions observees (2theta) sans raie calculee a moins de tol_deg."""
+    """Observed positions (2theta) with no calculated line within tol_deg."""
     tth = np.sort(np.asarray(tth_obs, float))
     qmax = (2. * np.sin(np.radians(tth[-1] / 2.)) / lam) ** 2 * 1.03
     qc, _ = calc_q(cell, qmax, cent)
@@ -151,7 +151,7 @@ def unindexed_peaks(cell, cent, tth_obs, lam, zero=0., tol_deg=0.05):
     return [(float(t), float(x)) for t, x in zip(tth, d) if x > tol_deg]
 
 def figures_of_merit(cell, cent, tth_obs, lam, zero=0., nfom=20, tol_deg=0.05):
-    """M20 (de Wolff), F20 (Smith & Snyder), nombre de pics non indexes parmi les nfom premiers."""
+    """M20 (de Wolff), F20 (Smith & Snyder), number of unindexed peaks among the first nfom."""
     tth = np.sort(np.asarray(tth_obs, float))[:nfom] - zero
     n = len(tth)
     qobs = (2. * np.sin(np.radians(tth / 2.)) / lam) ** 2
@@ -172,23 +172,23 @@ def figures_of_merit(cell, cent, tth_obs, lam, zero=0., nfom=20, tol_deg=0.05):
     return dict(M=M, F=F, nunidx=nunidx, ncalc=ncalc, vol=vol, d2th=float(np.mean(d2)))
 
 # --------------------------------------------------------------------------
-# 3. Moteur Conograph
+# 3. Conograph engine
 # --------------------------------------------------------------------------
-_CONO_BRAVAIS = [  # (nom dans le XML, systeme, centrage, balise de sortie)
-    ('Cubic(F)', 'cubique', 'F'), ('Cubic(I)', 'cubique', 'I'), ('Cubic(P)', 'cubique', 'P'),
-    ('Hexagonal', 'hexagonal', 'P'), ('Rhombohedral', 'rhomboedrique', 'R'),
-    ('Tetragonal(I)', 'quadratique', 'I'), ('Tetragonal(P)', 'quadratique', 'P'),
-    ('Orthorhombic(F)', 'orthorhombique', 'F'), ('Orthorhombic(I)', 'orthorhombique', 'I'),
-    ('Orthorhombic(C)', 'orthorhombique', 'C'), ('Orthorhombic(P)', 'orthorhombique', 'P'),
-    ('Monoclinic(C)', 'monoclinique', 'C'), ('Monoclinic(P)', 'monoclinique', 'P'),
-    ('Triclinic', 'triclinique', 'P')]
+_CONO_BRAVAIS = [  # (name in the XML, crystal system, centring, output tag)
+    ('Cubic(F)', 'cubic', 'F'), ('Cubic(I)', 'cubic', 'I'), ('Cubic(P)', 'cubic', 'P'),
+    ('Hexagonal', 'hexagonal', 'P'), ('Rhombohedral', 'rhombohedral', 'R'),
+    ('Tetragonal(I)', 'tetragonal', 'I'), ('Tetragonal(P)', 'tetragonal', 'P'),
+    ('Orthorhombic(F)', 'orthorhombic', 'F'), ('Orthorhombic(I)', 'orthorhombic', 'I'),
+    ('Orthorhombic(C)', 'orthorhombic', 'C'), ('Orthorhombic(P)', 'orthorhombic', 'P'),
+    ('Monoclinic(C)', 'monoclinic', 'C'), ('Monoclinic(P)', 'monoclinic', 'P'),
+    ('Triclinic', 'triclinic', 'P')]
 
 def find_conograph(user=None):
     cands = [user] if user else []
     cands += [os.environ.get('CONOGRAPH'), shutil.which('Conograph'), shutil.which('Conograph.exe'),
               os.path.expanduser('~/ProjectPowderConograph/Conograph/src/Conograph'),
               os.path.expanduser('~/ProjectPowderConograph/Conograph/src/Conograph.exe'),
-              shutil.which('Conograph CUI.exe'),                                   # version Windows de Z-Code
+              shutil.which('Conograph CUI.exe'),                                   # Windows version of Z-Code
               r'C:\Program Files (x86)\Conograph\Conograph CUI.exe',
               r'C:\Program Files\Conograph\Conograph CUI.exe']
     for c in cands:
@@ -238,8 +238,8 @@ def write_conograph_inputs(wd, hist, tth, inten, fwhm, lam, zero, search, npeaks
                 % (zero, lam, 1 if search == 'regular' else 0, ('%d' % npeaks) if npeaks else 'AUTO',
                    outflags, nthreads))
     x, y = hist['x'], hist['y']
-    # Meme format que les fichiers produits par PeakSearch (4 colonnes, fins de ligne LF, nombres avec un point) :
-    # c'est ce que lisent toutes les versions de Conograph, y compris l'ancienne version Windows (2020).
+    # Same format as the files written by PeakSearch (4 columns, LF line endings, numbers with a dot):
+    # this is what every Conograph version reads, including the older Windows version (2020).
     with open(os.path.join(wd, 'g2_pks.histogramIgor'), 'w', newline='\n', encoding='ascii') as f:
         f.write('IGOR\nWAVES/O wave0, wave1, sqrt_of_wave1, smth_wave1\nBEGIN\n')
         for a, b in zip(x, y):
@@ -254,7 +254,7 @@ _NUM = r'[-+]?\d+\.?\d*(?:[eE][-+]?\d+)?'
 _SYS = dict((n, (s, c)) for n, s, c in _CONO_BRAVAIS)
 
 def parse_conograph_xml(path):
-    """Extrait toutes les mailles candidates du fichier *.index.xml de Conograph."""
+    """Extract all the candidate cells from the Conograph *.index.xml file."""
     txt = open(path, errors='replace').read()
     cands, seen = [], set()
     for num, blk in re.findall(r'<LatticeCandidate number="\s*(\d+)\s*">(.*?)</LatticeCandidate>', txt, flags=re.S):
@@ -272,7 +272,7 @@ def parse_conograph_xml(path):
         if len(vals) < 6:
             continue
         brav = tag('CrystalSystem') or 'Triclinic'
-        system, cent = _SYS.get(brav, ('triclinique', 'P'))
+        system, cent = _SYS.get(brav, ('triclinic', 'P'))
         cands.append(dict(engine='Conograph', label=num, cell=vals, bravais=brav, system=system, cent=cent,
                           M_cono=num1('FigureOfMeritWolff'), Mrev=num1('ReversedFigureOfMeritWolff'),
                           Msym=num1('SymmetricFigureOfMeritWolff')))
@@ -286,12 +286,12 @@ def run_conograph(exe, hist, tth, inten, lam, zero=0., search='quick', npeaks=No
     write_conograph_inputs(wd, hist, tth, inten, fw, lam, zero, search, npeaks, nthreads)
     t0 = time.time()
     try:
-        # "quit" est indispensable : sans lui le programme boucle et remplit le disque
+        # "quit" is essential: without it the program loops and fills the disk
         p = subprocess.run([exe], cwd=wd, input='quit\n' * 3, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True, timeout=timeout)
         log = p.stdout[-4000:]
     except subprocess.TimeoutExpired:
-        log = 'Conograph arrete apres %d s (timeout)' % timeout
+        log = 'Conograph stopped after %d s (timeout)' % timeout
     dt = time.time() - t0
     try:
         os.remove(os.path.join(wd, 'LOG_CONOGRAPH.txt'))
@@ -299,25 +299,25 @@ def run_conograph(exe, hist, tth, inten, lam, zero=0., search='quick', npeaks=No
         pass
     out = os.path.join(wd, 'output', 'g2.index.xml')
     if not os.path.isfile(out):
-        raise RuntimeError("Conograph n'a pas produit de resultat (fichiers de travail conserves dans %s).\n%s" % (wd, log))
+        raise RuntimeError("Conograph produced no result (work files kept in %s).\n%s" % (wd, log))
     return out, dt, wd
 
 # --------------------------------------------------------------------------
-# 3b. Moteur natif GSAS-II (GSASIIindex.DoIndexPeaks), un processus par reseau de Bravais
+# 3b. Native GSAS-II engine (GSASIIindex.DoIndexPeaks), one process per Bravais lattice
 # --------------------------------------------------------------------------
-_G2_BRAVAIS = [  # ordre impose par GSAS-II : (nom, systeme, centrage, duree max relative)
-    ('Cubic-F', 'cubique', 'F', 0.2), ('Cubic-I', 'cubique', 'I', 0.2), ('Cubic-P', 'cubique', 'P', 0.2),
-    ('Trigonal-R', 'rhomboedrique', 'R', 0.3), ('Hexagonal-P', 'hexagonal', 'P', 0.3),
-    ('Tetragonal-I', 'quadratique', 'I', 0.3), ('Tetragonal-P', 'quadratique', 'P', 0.3),
-    ('Orthorhombic-F', 'orthorhombique', 'F', 0.4), ('Orthorhombic-I', 'orthorhombique', 'I', 0.4),
-    ('Orthorhombic-A', 'orthorhombique', 'A', 0.4), ('Orthorhombic-B', 'orthorhombique', 'B', 0.4),
-    ('Orthorhombic-C', 'orthorhombique', 'C', 0.4), ('Orthorhombic-P', 'orthorhombique', 'P', 0.4),
-    ('Monoclinic-I', 'monoclinique', 'I', 0.7), ('Monoclinic-A', 'monoclinique', 'A', 0.7),
-    ('Monoclinic-C', 'monoclinique', 'C', 0.7), ('Monoclinic-P', 'monoclinique', 'P', 0.7),
-    ('Triclinic', 'triclinique', 'P', 1.0)]
+_G2_BRAVAIS = [  # order imposed by GSAS-II: (name, crystal system, centring, relative max. time)
+    ('Cubic-F', 'cubic', 'F', 0.2), ('Cubic-I', 'cubic', 'I', 0.2), ('Cubic-P', 'cubic', 'P', 0.2),
+    ('Trigonal-R', 'rhombohedral', 'R', 0.3), ('Hexagonal-P', 'hexagonal', 'P', 0.3),
+    ('Tetragonal-I', 'tetragonal', 'I', 0.3), ('Tetragonal-P', 'tetragonal', 'P', 0.3),
+    ('Orthorhombic-F', 'orthorhombic', 'F', 0.4), ('Orthorhombic-I', 'orthorhombic', 'I', 0.4),
+    ('Orthorhombic-A', 'orthorhombic', 'A', 0.4), ('Orthorhombic-B', 'orthorhombic', 'B', 0.4),
+    ('Orthorhombic-C', 'orthorhombic', 'C', 0.4), ('Orthorhombic-P', 'orthorhombic', 'P', 0.4),
+    ('Monoclinic-I', 'monoclinic', 'I', 0.7), ('Monoclinic-A', 'monoclinic', 'A', 0.7),
+    ('Monoclinic-C', 'monoclinic', 'C', 0.7), ('Monoclinic-P', 'monoclinic', 'P', 0.7),
+    ('Triclinic', 'triclinic', 'P', 1.0)]
 
 def find_gsas2(user=None):
-    """Retourne le dossier a ajouter a sys.path pour importer GSAS-II, ou None."""
+    """Return the folder to add to sys.path to import GSAS-II, or None."""
     cands = [user, os.environ.get('GSAS2DIR')]
     for base in ('~/g2main', '~/gsas2main', '~/gsas2full', '~/g2full', '~/GSAS-II', '~/gsas2'):
         cands += [os.path.join(base, 'GSAS-II'), base]
@@ -327,9 +327,9 @@ def find_gsas2(user=None):
             continue
         c = os.path.abspath(os.path.expanduser(c))
         if os.path.isfile(os.path.join(c, 'GSASII', 'GSASIIindex.py')):
-            return c                                  # version recente : paquet GSASII
+            return c                                  # recent version: GSASII package
         if os.path.isfile(os.path.join(c, 'GSASIIindex.py')):
-            return c                                  # ancienne disposition : modules a plat
+            return c                                  # older layout: flat modules
     return None
 
 def _import_g2index(g2dir):
@@ -343,13 +343,13 @@ def _import_g2index(g2dir):
     return G2indx
 
 def _native_worker(args):
-    """Recherche pour UN reseau de Bravais. Relance par tranches et s'arrete des qu'une bonne maille sort."""
+    """Search for ONE Bravais lattice. Runs in rounds and stops as soon as a good cell comes out."""
     g2dir, ibrav, tth, inten, lam, zero, tmax = args
     t0 = time.time()
     try:
         G2indx = _import_g2index(g2dir)
     except Exception as e:
-        return ibrav, [], 0., 'import impossible : %s' % e
+        return ibrav, [], 0., 'import failed: %s' % e
     cells = []
     peaks = [[float(t), float(i), True, False, 0, 0, 0,
               lam / (2. * np.sin(np.radians((t - zero) / 2.))), 0.] for t, i in zip(tth, inten)]
@@ -358,42 +358,42 @@ def _native_worker(args):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ok, dmin, cc = G2indx.DoIndexPeaks(peaks, [0, zero, 4, 25.0], bravais, None, timeout=tmax)
     except Exception as e:
-        return ibrav, cells, time.time() - t0, 'erreur : %s' % e
-    # X20 (c[1]) = nombre de pics non indexes parmi les 20 premiers : on ecarte les mailles qui en laissent trop
+        return ibrav, cells, time.time() - t0, 'error: %s' % e
+    # X20 (c[1]) = number of unindexed peaks among the first 20: cells leaving too many are discarded
     cells = [[float(v) for v in c[:10]] for c in (cc if ok else []) if c[1] <= 3]
     cells.sort(key=lambda c: -c[0])
     return ibrav, cells[:8], time.time() - t0, ''
 
 # --------------------------------------------------------------------------
-# 3c. Moteurs Python : dichotomie (principe de DICVOL) et essai-erreur (principe de TREOR)
-#     Ce sont des reecritures du principe de ces methodes, pas les programmes originaux.
-#     Systemes traites : cubique, quadratique, hexagonal/trigonal, orthorhombique, monoclinique.
-#     (Le triclinique est laisse a Conograph : trop long en Python pur.)
+# 3c. Python engines: dichotomy (DICVOL principle) and trial-and-error (TREOR principle)
+#     These are rewrites of the principle of these methods, not the original programs.
+#     Crystal systems covered: cubic, tetragonal, hexagonal/trigonal, orthorhombic, monoclinic.
+#     (Triclinic is left to Conograph: too slow in pure Python.)
 # --------------------------------------------------------------------------
-# Dans chaque systeme, Q = 1/d^2 est LINEAIRE en quelques parametres p :
-#   cubique        Q = (h2+k2+l2) A
-#   quadratique    Q = (h2+k2) A + l2 C
+# In each crystal system, Q = 1/d^2 is LINEAR in a few parameters p:
+#   cubic        Q = (h2+k2+l2) A
+#   tetragonal    Q = (h2+k2) A + l2 C
 #   hexagonal      Q = (h2+hk+k2) A + l2 C            (A = 4/(3a2))
-#   orthorhombique Q = h2 A + k2 B + l2 C
-#   monoclinique   Q = h2 A + k2 B + l2 C + hl D      (D = 2 a* c* cos(beta*), axe unique b)
-_PY_SYSTEMS = ['cubique', 'quadratique', 'hexagonal', 'orthorhombique', 'monoclinique']
-_SYS_NPAR = {'cubique': 1, 'quadratique': 2, 'hexagonal': 2, 'orthorhombique': 3, 'monoclinique': 4}
-_SYS_MULT = {'cubique': 48., 'quadratique': 16., 'hexagonal': 24., 'orthorhombique': 8., 'monoclinique': 4.}
-_COSB_MAX = 0.75          # beta entre 90 et ~131 degres
-_CENT_OPTIONS = {'cubique': 'PIF', 'quadratique': 'PI', 'hexagonal': 'PR', 'orthorhombique': 'PCABIF',
-                 'monoclinique': 'PCAI'}
+#   orthorhombic Q = h2 A + k2 B + l2 C
+#   monoclinic   Q = h2 A + k2 B + l2 C + hl D      (D = 2 a* c* cos(beta*), unique axis b)
+_PY_SYSTEMS = ['cubic', 'tetragonal', 'hexagonal', 'orthorhombic', 'monoclinic']
+_SYS_NPAR = {'cubic': 1, 'tetragonal': 2, 'hexagonal': 2, 'orthorhombic': 3, 'monoclinic': 4}
+_SYS_MULT = {'cubic': 48., 'tetragonal': 16., 'hexagonal': 24., 'orthorhombic': 8., 'monoclinic': 4.}
+_COSB_MAX = 0.75          # beta between 90 and ~131 degrees
+_CENT_OPTIONS = {'cubic': 'PIF', 'tetragonal': 'PI', 'hexagonal': 'PR', 'orthorhombic': 'PCABIF',
+                 'monoclinic': 'PCAI'}
 
 def coef_matrix(system, hm):
-    """Lignes distinctes des coefficients de Q pour tous les hkl jusqu'a l'indice hm."""
+    """Distinct rows of Q coefficients for all hkl up to index hm."""
     r = np.arange(0, hm + 1)
-    if system == 'monoclinique':
+    if system == 'monoclinic':
         h, k, l = [v.ravel() for v in np.meshgrid(r, r, np.arange(-hm, hm + 1), indexing='ij')]
         C = np.stack([h * h, k * k, l * l, h * l], 1)
     else:
         h, k, l = [v.ravel() for v in np.meshgrid(r, r, r, indexing='ij')]
-        if system == 'cubique':
+        if system == 'cubic':
             C = (h * h + k * k + l * l).reshape(-1, 1)
-        elif system == 'quadratique':
+        elif system == 'tetragonal':
             C = np.stack([h * h + k * k, l * l], 1)
         elif system == 'hexagonal':
             C = np.stack([h * h + h * k + k * k, l * l], 1)
@@ -403,17 +403,17 @@ def coef_matrix(system, hm):
     return C[np.abs(C).sum(1) > 0].astype(float)
 
 def params_to_cells(system, P):
-    """Parametres lineaires (N x n) -> mailles (N x 6)."""
+    """Linear parameters (N x n) -> cells (N x 6)."""
     P = np.atleast_2d(np.asarray(P, float))
     N = len(P)
     out = np.empty((N, 6)); out[:, 3:] = 90.
-    if system == 'cubique':
+    if system == 'cubic':
         out[:, 0] = out[:, 1] = out[:, 2] = 1. / np.sqrt(P[:, 0])
-    elif system == 'quadratique':
+    elif system == 'tetragonal':
         out[:, 0] = out[:, 1] = 1. / np.sqrt(P[:, 0]); out[:, 2] = 1. / np.sqrt(P[:, 1])
     elif system == 'hexagonal':
         out[:, 0] = out[:, 1] = 2. / np.sqrt(3. * P[:, 0]); out[:, 2] = 1. / np.sqrt(P[:, 1]); out[:, 5] = 120.
-    elif system == 'orthorhombique':
+    elif system == 'orthorhombic':
         out[:, :3] = 1. / np.sqrt(P[:, :3])
     else:
         A, B, C, D = P.T
@@ -425,19 +425,19 @@ def params_to_cells(system, P):
 
 def params_volume(system, P):
     P = np.atleast_2d(P)
-    if system == 'cubique':
+    if system == 'cubic':
         return P[:, 0] ** -1.5
-    if system == 'quadratique':
+    if system == 'tetragonal':
         return 1. / (P[:, 0] * np.sqrt(P[:, 1]))
     if system == 'hexagonal':
         return 2. / (np.sqrt(3.) * P[:, 0] * np.sqrt(P[:, 1]))
-    if system == 'orthorhombique':
+    if system == 'orthorhombic':
         return 1. / np.sqrt(P[:, 0] * P[:, 1] * P[:, 2])
     return 1. / np.sqrt(np.maximum(P[:, 1] * (P[:, 0] * P[:, 2] - P[:, 3] ** 2 / 4.), 1e-30))
 
 def eval_params(P, C, qobs, eps, max_bytes=6e7):
-    """Pour chaque jeu de parametres : nombre de raies observees indexees (a eps pres), ecart moyen en Q,
-    nombre de raies calculees jusqu'a la derniere raie observee."""
+    """For each parameter set: number of observed lines indexed (within eps), mean Q deviation,
+    number of calculated lines up to the last observed line."""
     P = np.atleast_2d(P)
     N, K, M = len(P), len(qobs), len(C)
     nidx = np.zeros(N, int); dq = np.zeros(N); ncalc = np.zeros(N, int)
@@ -454,22 +454,22 @@ def _prep_obs(tth, lam, zero, nlines, tol_deg):
     t = np.sort(np.asarray(tth, float))[:nlines] - zero
     th = np.radians(t / 2.)
     qobs = (2. * np.sin(th) / lam) ** 2
-    eps = 2. * np.sin(2. * th) / lam ** 2 * np.radians(tol_deg)       # dQ pour une erreur tol_deg sur 2theta
+    eps = 2. * np.sin(2. * th) / lam ** 2 * np.radians(tol_deg)       # dQ for an error of tol_deg on 2theta
     return qobs, eps
 
 def _vmax_system(system, qobs, vmax_user):
-    """Volume maximal raisonnable : au plus ~4 fois plus de raies calculees que de raies observees."""
+    """Largest sensible volume: at most ~4 times more calculated lines than observed lines."""
     est = 4. * len(qobs) * _SYS_MULT[system] / (4.19 * qobs[-1] ** 1.5)
     return min(vmax_user, est)
 
 def _top_candidates(system, P, C, qobs, eps, nimp, engine, nkeep=12, relax=1.):
     if len(P) == 0:
         return []
-    # regroupe les solutions quasi identiques
+    # group nearly identical solutions
     key = np.round(np.log(np.maximum(np.abs(P), 1e-12)) / 0.004).astype(np.int64)
     _, iu = np.unique(key, axis=0, return_index=True)
     P = P[iu]
-    # relax > 1 : le centre d'une boite de dichotomie n'est pas encore affine, on tolere un ecart plus grand
+    # relax > 1: the centre of a dichotomy box is not refined yet, so a larger deviation is accepted
     nidx, dq, ncalc = eval_params(P, C, qobs, eps * relax)
     ok = nidx >= len(qobs) - nimp
     P, dq, ncalc = P[ok], dq[ok], ncalc[ok]
@@ -481,9 +481,9 @@ def _top_candidates(system, P, C, qobs, eps, nimp, engine, nkeep=12, relax=1.):
     return [dict(engine=engine, label='', cell=[float(v) for v in c], system=system, cent='P', bravais='',
                  m20v=float(m)) for c, m in zip(cells, m20[o])]
 
-# Arret anticipe (comportement par defaut de DICVOL) : des qu'un moteur a une bonne solution dans un systeme,
-# ses recherches en cours dans les systemes de symetrie plus basse sont arretees.
-_SYS_LEVEL = {'cubique': 0, 'hexagonal': 1, 'quadratique': 1, 'orthorhombique': 2, 'monoclinique': 3}
+# Early stop (DICVOL default behaviour): as soon as an engine has a good solution in a crystal system,
+# its running searches in lower-symmetry systems are stopped.
+_SYS_LEVEL = {'cubic': 0, 'hexagonal': 1, 'tetragonal': 1, 'orthorhombic': 2, 'monoclinic': 3}
 _ENG_SLOT = {'dichotomie': 0, 'treor': 1}
 _STOP = None
 
@@ -505,17 +505,17 @@ def _signal_found(engine, system):
         if _STOP[k] == 0 or lev < _STOP[k]:
             _STOP[k] = lev
 
-_STOP_MSG = 'arrete : solution deja trouvee en symetrie plus haute'
+_STOP_MSG = 'stopped: solution already found in a higher symmetry'
 
-# ---------------- essai-erreur (principe de TREOR) ----------------
+# ---------------- trial-and-error (TREOR principle) ----------------
 def _trial_rows(system):
-    """Petits indices essayes pour les raies de base."""
-    if system == 'cubique':
+    """Small indices tried for the basis lines."""
+    if system == 'cubic':
         return coef_matrix(system, 4)[:24]
-    if system in ('quadratique', 'hexagonal'):
+    if system in ('tetragonal', 'hexagonal'):
         C = coef_matrix(system, 4)
         return C[(C[:, 0] <= 13) & (C[:, 1] <= 16)]
-    if system == 'orthorhombique':
+    if system == 'orthorhombic':
         return coef_matrix(system, 2)
     r = np.arange(0, 3)
     h, k, l = [v.ravel() for v in np.meshgrid(r, r, np.arange(-2, 3), indexing='ij')]
@@ -523,14 +523,14 @@ def _trial_rows(system):
     return np.unique(np.stack([h * h, k * k, l * l, h * l], 1)[m], axis=0).astype(float)
 
 def treor_system(system, tth, lam, zero, opt):
-    """Essai-erreur : on attribue de petits hkl a quelques raies de bas angle, on en deduit la maille
-    (systeme lineaire), puis on garde les mailles qui indexent toutes les raies (sauf nimp)."""
+    """Trial-and-error: small hkl are assigned to a few low-angle lines, the cell is derived from them
+    (linear system), and the cells that index all lines (except nimp) are kept."""
     import itertools
     t0 = time.time()
     n = _SYS_NPAR[system]
     qobs, eps = _prep_obs(tth, lam, zero, opt['nlines'], opt['tol'])
     if len(qobs) < n + 3:
-        return [], 0., 'trop peu de raies'
+        return [], 0., 'too few lines'
     amax, amin = opt['amax'], 2.0
     hm = int(min(10, np.ceil(amax * np.sqrt(qobs[-1])) + 1))
     C = coef_matrix(system, hm)
@@ -549,14 +549,14 @@ def treor_system(system, tth, lam, zero, opt):
     msg = ''
     for combo in itertools.combinations(range(nb), n):
         if time.time() - t0 > opt['budget']:
-            msg = 'interrompu (budget de temps)'
+            msg = 'interrupted (time budget)'
             break
         if opt.get('early') and _should_stop('treor', system):
             msg = _STOP_MSG
             break
         qb = qobs[list(combo)]
         p = np.linalg.solve(mats, np.broadcast_to(qb, (len(mats), n))[..., None])[..., 0]
-        if system == 'monoclinique':
+        if system == 'monoclinic':
             p[:, 3] = np.abs(p[:, 3])
             swap = p[:, 0] > p[:, 2]
             p[swap, 0], p[swap, 2] = p[swap, 2].copy(), p[swap, 0].copy()
@@ -565,7 +565,7 @@ def treor_system(system, tth, lam, zero, opt):
         elif system == 'hexagonal':
             ok = (p[:, 0] >= pmin_a) & (p[:, 0] <= pmax_a) & (p[:, 1] >= pmin) & (p[:, 1] <= pmax)
         else:
-            if system == 'orthorhombique':
+            if system == 'orthorhombic':
                 p = np.sort(p, axis=1)
             ok = np.all(p >= pmin, 1) & np.all(p <= pmax, 1)
         p = p[ok & np.all(np.isfinite(p), 1)]
@@ -582,25 +582,25 @@ def treor_system(system, tth, lam, zero, opt):
         if keep.any():
             sols.append(p[keep])
     P = np.concatenate(sols) if sols else np.zeros((0, n))
-    return _top_candidates(system, P, C, qobs, eps, opt['nimp'], 'Essai-erreur'), time.time() - t0, msg
+    return _top_candidates(system, P, C, qobs, eps, opt['nimp'], 'Trial-and-error'), time.time() - t0, msg
 
-# ---------------- dichotomie (principe de DICVOL) ----------------
+# ---------------- dichotomy (DICVOL principle) ----------------
 def _box_volume_bounds(system, lo, hi):
-    if system == 'monoclinique':
+    if system == 'monoclinic':
         vmin = 1. / np.sqrt(hi[:, 1] * np.maximum(hi[:, 0] * hi[:, 2] - lo[:, 3] ** 2 / 4., 1e-30))
         vmax = 1. / np.sqrt(lo[:, 1] * np.maximum(lo[:, 0] * lo[:, 2] - hi[:, 3] ** 2 / 4., 1e-30))
         return vmin, vmax
     return params_volume(system, hi), params_volume(system, lo)
 
 def _box_valid(system, lo, hi):
-    if system == 'orthorhombique':                       # ordre A <= B <= C (a >= b >= c)
+    if system == 'orthorhombic':                       # order A <= B <= C (a >= b >= c)
         return (lo[:, 0] <= hi[:, 1]) & (lo[:, 1] <= hi[:, 2])
-    if system == 'monoclinique':                         # A <= C et beta* admissible
+    if system == 'monoclinic':                         # A <= C and beta* allowed
         return (lo[:, 0] <= hi[:, 2]) & (lo[:, 3] <= 2. * _COSB_MAX * np.sqrt(hi[:, 0] * hi[:, 2]))
     return np.ones(len(lo), bool)
 
 def _box_test(lo, hi, Cp, Cn, qlo, qhi, nimp, max_bytes=8e7):
-    """Une boite est conservee si chaque raie observee tombe dans l'intervalle [Qmin, Qmax] d'au moins un hkl."""
+    """A box is kept if every observed line falls in the [Qmin, Qmax] interval of at least one hkl."""
     N, M = len(lo), len(Cp)
     keep = np.zeros(N, bool)
     step = max(1, int(max_bytes / (16. * M)))
@@ -630,14 +630,14 @@ def _split(lo, hi):
     return np.concatenate(L), np.concatenate(H)
 
 def dicho_system(system, tth, lam, zero, opt):
-    """Dichotomie : l'espace des parametres est decoupe en boites ; on elimine toute boite dans laquelle
-    une raie observee ne peut etre indexee par aucun hkl, on coupe les autres en deux, et on recommence.
-    Recherche par tranches de volume croissant : on s'arrete a la premiere tranche qui contient des solutions."""
+    """Dichotomy: the parameter space is split into boxes; any box in which an observed line cannot be
+    indexed by any hkl is discarded, the others are halved, and so on.
+    Search by shells of increasing volume: stops at the first shell that contains solutions."""
     t0 = time.time()
     n = _SYS_NPAR[system]
     qobs, eps = _prep_obs(tth, lam, zero, opt['nlines'], opt['tol'])
     if len(qobs) < n + 3:
-        return [], 0., 'trop peu de raies'
+        return [], 0., 'too few lines'
     amax, amin = opt['amax'], 2.0
     hm = int(min(10, np.ceil(amax * np.sqrt(qobs[-1])) + 1))
     C = coef_matrix(system, hm)
@@ -649,17 +649,17 @@ def dicho_system(system, tth, lam, zero, opt):
     n0 = int(np.ceil(np.log(pmax / pmin) / np.log(ratio)))
     e = pmin * (pmax / pmin) ** (np.arange(n0 + 1) / float(n0))
     nlev = 7
-    # boites initiales
-    if system == 'cubique':
+    # initial boxes
+    if system == 'cubic':
         lo, hi = e[:-1, None], e[1:, None]
-    elif system in ('quadratique', 'hexagonal'):
+    elif system in ('tetragonal', 'hexagonal'):
         f = 4. / 3. if system == 'hexagonal' else 1.
         i, j = [v.ravel() for v in np.meshgrid(np.arange(n0), np.arange(n0), indexing='ij')]
         lo = np.stack([f * e[i], e[j]], 1); hi = np.stack([f * e[i + 1], e[j + 1]], 1)
     else:
         i, j, k = [v.ravel() for v in np.meshgrid(np.arange(n0), np.arange(n0), np.arange(n0), indexing='ij')]
         lo = np.stack([e[i], e[j], e[k]], 1); hi = np.stack([e[i + 1], e[j + 1], e[k + 1]], 1)
-        if system == 'monoclinique':
+        if system == 'monoclinic':
             m = lo[:, 0] <= hi[:, 2]
             lo, hi = lo[m], hi[m]
             nd = 4
@@ -681,7 +681,7 @@ def dicho_system(system, tth, lam, zero, opt):
         centers = []
         while stack:
             if time.time() - t0 > opt['budget']:
-                msg = 'interrompu (budget de temps), volume explore < %.0f A3' % v1
+                msg = 'interrupted (time budget), volume explored < %.0f A3' % v1
                 stack = []
                 break
             if opt.get('early') and _should_stop('dichotomie', system):
@@ -691,7 +691,7 @@ def dicho_system(system, tth, lam, zero, opt):
             l, h, lev = stack.pop()
             if len(l) == 0:
                 continue
-            if len(l) > 20000:                           # traitement par paquets (memoire)
+            if len(l) > 20000:                           # processed in batches (memory)
                 stack.append((l[20000:], h[20000:], lev))
                 l, h = l[:20000], h[:20000]
             k = _box_valid(system, l, h)
@@ -715,12 +715,12 @@ def dicho_system(system, tth, lam, zero, opt):
         if msg:
             break
     P = found if len(found) else np.zeros((0, n))
-    if system == 'monoclinique' and len(P):
+    if system == 'monoclinic' and len(P):
         P = P[P[:, 3] < 2. * 0.999 * np.sqrt(P[:, 0] * P[:, 2])]
-    return _top_candidates(system, P, C, qobs, eps, nimp, 'Dichotomie', relax=3.), time.time() - t0, msg
+    return _top_candidates(system, P, C, qobs, eps, nimp, 'Dichotomy', relax=3.), time.time() - t0, msg
 
 def mono_standard(cell):
-    """Reduit le plan (a, c) d'une maille monoclinique : a et c les plus courts possibles, beta >= 90, a <= c."""
+    """Reduce the (a, c) plane of a monoclinic cell: a and c as short as possible, beta >= 90, a <= c."""
     a, b, c, be = cell[0], cell[1], cell[2], np.radians(cell[4])
     u = np.array([a, 0.]); v = np.array([c * np.cos(be), c * np.sin(be)])
     for _ in range(50):
@@ -737,13 +737,13 @@ def mono_standard(cell):
     return [float(lu), float(b), float(lv), 90., float(beta), 90.]
 
 def assign_centering(c, tth, lam, zero):
-    """Les moteurs Python cherchent une maille P. On l'affine (maille + zero), puis on teste si un mode de
-    reseau centre indexe aussi bien toutes les raies : il donne moins de raies calculees, donc un meilleur M20."""
+    """The Python engines look for a P cell. It is refined (cell + zero), then a centred lattice is tested:
+    if it indexes all lines as well, it gives fewer calculated lines, hence a better M20."""
     system = c['system']
     cell = list(c['cell'])
-    if system == 'monoclinique':
+    if system == 'monoclinic':
         cell = mono_standard(cell)
-    elif system == 'orthorhombique':                     # convention d'affichage : a <= b <= c
+    elif system == 'orthorhombic':                     # display convention: a <= b <= c
         cell = sorted(cell[:3]) + [90., 90., 90.]
     z = zero
     try:
@@ -761,23 +761,23 @@ def assign_centering(c, tth, lam, zero):
             bm, bn = f['M'], fa['nunidx']
         elif bm is not None and fa['nunidx'] <= bn and f['M'] > bm * 1.05:
             best, bm = cent, f['M']
-    if system == 'monoclinique' and best == 'A':         # convention : C plutot que A (echange de a et c)
+    if system == 'monoclinic' and best == 'A':         # convention: C rather than A (swap a and c)
         cell = [cell[2], cell[1], cell[0], 90., cell[4], 90.]; best = 'C'
     if system == 'hexagonal' and best == 'R':
-        system = 'rhomboedrique'
+        system = 'rhombohedral'
     names = dict(((sy, ce), nm) for nm, sy, ce, _ in _G2_BRAVAIS)
     return dict(c, cell=[float(v) for v in cell], cent=best, system=system,
                 bravais=names.get((system, best), system))
 
 def _py_worker(args):
-    """Une tache = un moteur Python sur un systeme cristallin (execute dans un processus separe).
-    Passes successives tant que rien n'est trouve : stricte, puis une raie non indexee toleree,
-    puis tolerance angulaire elargie (erreur de zero, pics imprecis)."""
+    """One task = one Python engine on one crystal system (run in a separate process).
+    Successive passes while nothing is found: strict, then one unindexed line allowed,
+    then a wider angular tolerance (zero error, inaccurate peaks)."""
     engine, system, tth, lam, zero, opt = args
     fn = dicho_system if engine == 'dichotomie' else treor_system
     tth = np.asarray(tth, float)
     cands, dt, msg, note = [], 0., '', ''
-    # etapes : chaque etape regroupe une ou deux variantes (nimp = raies non indexees tolerees, facteur de tolerance)
+    # stages: each stage groups one or two variants (nimp = unindexed lines allowed, tolerance factor)
     stages = [[(0, 1.)], [(0, 1.7), (1, 1.)], [(1, 1.7)]]
     try:
         for stage in stages:
@@ -785,7 +785,7 @@ def _py_worker(args):
             for nimp, ftol in stage:
                 left = opt['budget'] - dt
                 if left < 2.:
-                    msg = msg or 'interrompu (budget de temps)'
+                    msg = msg or 'interrupted (time budget)'
                     break
                 o = dict(opt, nimp=nimp, tol=opt['tol'] * ftol, budget=left)
                 cc, d, m = fn(system, tth, lam, zero, o)
@@ -796,39 +796,39 @@ def _py_worker(args):
                     if ftol > 1.:
                         notes.append('tolerance %.3f deg' % o['tol'])
                     if nimp:
-                        notes.append('1 raie non indexee toleree')
+                        notes.append('1 unindexed line allowed')
                 if m:
                     break
             if cands or msg:
-                note = ('trouve avec ' + ' / '.join(notes)) if notes else ''
+                note = ('found with ' + ' / '.join(notes)) if notes else ''
                 break
         if cands and max(c['m20v'] for c in cands) >= 10.:
             _signal_found(engine, system)
     except Exception as e:
-        return engine, system, [], dt, 'erreur : %s' % e
+        return engine, system, [], dt, 'error: %s' % e
     return engine, system, cands, dt, msg or note
 
 # --------------------------------------------------------------------------
-# 4. Affinement de la maille sur les pics, comparaison, classement
+# 4. Cell refinement on the peaks, comparison, ranking
 # --------------------------------------------------------------------------
 def _pack(cell, system):
     a, b, c, al, be, ga = cell[:6]
-    if system == 'cubique': return [a]
-    if system in ('quadratique', 'hexagonal', 'rhomboedrique'): return [a, c]
-    if system == 'orthorhombique': return [a, b, c]
-    if system == 'monoclinique': return [a, b, c, be]
+    if system == 'cubic': return [a]
+    if system in ('tetragonal', 'hexagonal', 'rhombohedral'): return [a, c]
+    if system == 'orthorhombic': return [a, b, c]
+    if system == 'monoclinic': return [a, b, c, be]
     return [a, b, c, al, be, ga]
 
 def _unpack(p, system):
-    if system == 'cubique': return [p[0], p[0], p[0], 90., 90., 90.]
-    if system == 'quadratique': return [p[0], p[0], p[1], 90., 90., 90.]
-    if system in ('hexagonal', 'rhomboedrique'): return [p[0], p[0], p[1], 90., 90., 120.]
-    if system == 'orthorhombique': return [p[0], p[1], p[2], 90., 90., 90.]
-    if system == 'monoclinique': return [p[0], p[1], p[2], 90., p[3], 90.]
+    if system == 'cubic': return [p[0], p[0], p[0], 90., 90., 90.]
+    if system == 'tetragonal': return [p[0], p[0], p[1], 90., 90., 90.]
+    if system in ('hexagonal', 'rhombohedral'): return [p[0], p[0], p[1], 90., 90., 120.]
+    if system == 'orthorhombic': return [p[0], p[1], p[2], 90., 90., 90.]
+    if system == 'monoclinic': return [p[0], p[1], p[2], 90., p[3], 90.]
     return list(p[:6])
 
 def refine_cell(cell, system, cent, tth_obs, lam, zero0=0., tol_deg=0.06, refine_zero=True):
-    """Moindres carres sur 2theta (maille + zero), en n'utilisant que les pics indexes a tol_deg pres."""
+    """Least squares on 2theta (cell + zero), using only the peaks indexed within tol_deg."""
     try:
         from scipy.optimize import least_squares
     except ImportError:
@@ -866,9 +866,9 @@ def refine_cell(cell, system, cent, tth_obs, lam, zero0=0., tol_deg=0.06, refine
     return _unpack(p[:-1], system), float(p[-1]), used
 
 def same_lattice(c1, cent1, c2, cent2, tol=0.012):
-    """Deux mailles decrivent-elles le meme reseau ? (independant du choix d'axes)"""
+    """Do two cells describe the same lattice? (independent of the choice of axes)"""
     v1, v2 = prim_volume(c1, cent1), prim_volume(c2, cent2)
-    if abs(v1 - v2) > 0.05 * v2:                       # exclut les surmailles et sous-mailles
+    if abs(v1 - v2) > 0.05 * v2:                       # excludes supercells and subcells
         return False
     return _same_sig(_qsig(c1, cent1), _qsig(c2, cent2), tol)
 
@@ -882,9 +882,9 @@ def _qsig(cell, cent, nq=40):
     return q[:nq]
 
 def _same_sig(q1, q2, tol=0.006):
-    """Meme reseau si, sur le domaine commun, chaque Q calcule de l'un a un voisin chez l'autre (a 2*tol pres
-    en relatif). Comparaison par ensembles : insensible au choix d'axes et aux raies dedoublees d'une
-    description de symetrie plus basse (ex. monoclinique avec beta = 90.03)."""
+    """Same lattice if, over the common range, every calculated Q of one has a neighbour in the other (within
+    2*tol, relative). Set comparison: insensitive to the choice of axes and to the split lines of a
+    lower-symmetry description (e.g. monoclinic with beta = 90.03)."""
     if len(q1) < 8 or len(q2) < 8:
         return False
     qlim = min(q1[-1], q2[-1]) * 0.98
@@ -897,11 +897,11 @@ def _same_sig(q1, q2, tol=0.006):
         return bool(np.all(d / x < 2 * tol))
     return covered(a, b) and covered(b, a)
 
-_SYM_ORDER = ['cubique', 'hexagonal', 'rhomboedrique', 'quadratique', 'orthorhombique', 'monoclinique', 'triclinique']
+_SYM_ORDER = ['cubic', 'hexagonal', 'rhombohedral', 'tetragonal', 'orthorhombic', 'monoclinic', 'triclinic']
 
 def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
     out = []
-    # pre-tri sans affinement : seules les meilleures candidates sont affinees (gain de temps)
+    # pre-sort without refinement: only the best candidates are refined (saves time)
     if refine and len(cands) > nkeep:
         pre = []
         for c in cands:
@@ -913,8 +913,8 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
                 pass
         pre.sort(key=lambda t: -t[0])
         cands, per = [t[2] for t in pre[:nkeep]], {}
-        for t in pre[nkeep:]:                      # et toujours les 5 meilleures de chaque type de reseau,
-            k = (t[2]['system'], t[2]['cent'])     # car une erreur de zero penalise surtout les hautes symetries
+        for t in pre[nkeep:]:                      # and always the 5 best of each lattice type,
+            k = (t[2]['system'], t[2]['cent'])     # because a zero error penalises mostly the high symmetries
             if per.get(k, 0) < 5:
                 per[k] = per.get(k, 0) + 1
                 cands.append(t[2])
@@ -931,15 +931,15 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
                              ncalc20=fom['ncalc'], vol=fom['vol'], nunidx_all=allp['nunidx'], nobs=len(tth),
                              sig=_qsig(cell, c['cent']), vprim=prim_volume(cell, c['cent']),
                              engines=set([c['engine']]))
-        # score = M20, penalise par les pics non indexes, avec un leger bonus a la symetrie la plus haute
-        # (a qualite egale on essaie d'abord la description la plus symetrique)
+        # score = M20, penalised by unindexed peaks, with a small bonus for the highest symmetry
+        # (for equal quality the most symmetric description is tried first)
         d['score'] = (d['M20'] * (1. - d['nunidx_all'] / float(max(d['nobs'], 1))) ** 2
                       * (1. + 0.08 * (len(_SYM_ORDER) - 1 - _SYM_ORDER.index(d['system']))))
         out.append(d)
-    # fusion des mailles equivalentes (meme reseau, quel que soit le choix d'axes). La description principale est
-    # celle de meilleur score ou, a score voisin, de plus haute symetrie. Les descriptions du meme reseau dans un
-    # AUTRE systeme cristallin sont conservees a part ("alts") : en cas de pseudo-symetrie (ex. monoclinique avec
-    # a ~ c, qui ressemble a un orthorhombique C), c'est la description de plus basse symetrie qui est la vraie.
+    # merging of equivalent cells (same lattice, whatever the choice of axes). The main description is
+    # the one with the best score or, for close scores, the highest symmetry. Descriptions of the same lattice in
+    # ANOTHER crystal system are kept apart ("alts"): with pseudo-symmetry (e.g. monoclinic with
+    # a ~ c, which looks like orthorhombic C), the lower-symmetry description is the true one.
     out.sort(key=lambda d: (-d['score']))
     uniq = []
     for d in out:
@@ -960,7 +960,7 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
                     cur = alts.get(d['system'])
                     if cur is None:
                         alts[d['system']] = dict(d, engines=set(d['engines']))
-                    elif d['cent'] == 'P' and cur['cent'] != 'P':      # on prefere la description primitive
+                    elif d['cent'] == 'P' and cur['cent'] != 'P':      # the primitive description is preferred
                         alts[d['system']] = dict(d, engines=set(d['engines']) | cur['engines'])
                     else:
                         cur['engines'] |= d['engines']
@@ -970,7 +970,7 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
         else:
             uniq.append(d)
     uniq.sort(key=lambda d: -d['score'])
-    # liste finale : chaque reseau, suivi (pour les 3 premiers) de ses descriptions de symetrie plus basse
+    # final list: each lattice followed (for the first 3) by its lower-symmetry descriptions
     final = []
     for i, u in enumerate(uniq):
         alts = u.pop('alts', {})
@@ -978,11 +978,11 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
         final.append(u)
         main_rank = len(final)
         if i < 3:
-            if (u['system'] == 'orthorhombique' and u['cent'] in 'ABC'
-                    and alts.get('monoclinique', {}).get('cent') != 'P'):
+            if (u['system'] == 'orthorhombic' and u['cent'] in 'ABC'
+                    and alts.get('monoclinic', {}).get('cent') != 'P'):
                 d = _derive_mono_from_ortho_c(u, tth, lam, zero, nfom)
                 if d is not None:
-                    alts['monoclinique'] = d
+                    alts['monoclinic'] = d
             for sysname in _SYM_ORDER:
                 if sysname in alts and _SYM_ORDER.index(sysname) > _SYM_ORDER.index(u['system']):
                     al = alts[sysname]
@@ -991,12 +991,12 @@ def rank_candidates(cands, tth, lam, zero, nfom=20, refine=True, nkeep=60):
     return final
 
 def _derive_mono_from_ortho_c(u, tth, lam, zero, nfom=20):
-    """Un reseau orthorhombique a une face centree est aussi un reseau monoclinique P dont deux parametres
-    sont egaux. On construit cette maille monoclinique et on l'affine librement (a, b, c, beta independants)."""
+    """A one-face-centred orthorhombic lattice is also a monoclinic P lattice with two equal parameters.
+    This monoclinic cell is built and refined freely (a, b, c, beta independent)."""
     try:
         a, b, c = u['cell_ref'][:3]
         if u['cent'] == 'A':
-            a, b, c = b, c, a            # face centree (b, c) -> on la ramene dans (a, b)
+            a, b, c = b, c, a            # centred face (b, c) -> moved to (a, b)
         elif u['cent'] == 'B':
             a, b, c = a, c, b
         e = 0.5 * np.sqrt(a * a + b * b)
@@ -1004,14 +1004,14 @@ def _derive_mono_from_ortho_c(u, tth, lam, zero, nfom=20):
         if beta < 90.:
             beta = 180. - beta
         cell0 = [e, c, e, 90., beta, 90.]
-        cell, z, _ = refine_cell(cell0, 'monoclinique', 'P', tth, lam, zero)
+        cell, z, _ = refine_cell(cell0, 'monoclinic', 'P', tth, lam, zero)
         cell = mono_standard(cell)
         fom = figures_of_merit(cell, 'P', tth, lam, z, nfom)
         allp = figures_of_merit(cell, 'P', tth, lam, z, len(tth))
-        d = dict(engine='derivee', label='', cell=cell, bravais='Monoclinic-P', system='monoclinique', cent='P',
+        d = dict(engine='derived', label='', cell=cell, bravais='Monoclinic-P', system='monoclinic', cent='P',
                  cell_ref=cell, zero=z, M20=fom['M'], F20=fom['F'], nunidx20=fom['nunidx'], ncalc20=fom['ncalc'],
                  vol=fom['vol'], nunidx_all=allp['nunidx'], nobs=len(tth), sig=_qsig(cell, 'P'),
-                 vprim=prim_volume(cell, 'P'), engines=set(['derivee']))
+                 vprim=prim_volume(cell, 'P'), engines=set(['derived']))
         d['score'] = d['M20'] * (1. - d['nunidx_all'] / float(max(d['nobs'], 1))) ** 2
         return d
     except Exception:
@@ -1020,40 +1020,40 @@ def _derive_mono_from_ortho_c(u, tth, lam, zero, nfom=20):
 def format_table(ranked, nmax=12, ref=None):
     L = []
     L.append('%3s %-15s %8s %8s %8s %7s %7s %7s %9s %6s %6s %7s  %-18s %s' % (
-        '#', 'reseau', 'a', 'b', 'c', 'alpha', 'beta', 'gamma', 'V(A3)', 'M20', 'F20', 'non-idx', 'trouvee par', ''))
+        '#', 'lattice', 'a', 'b', 'c', 'alpha', 'beta', 'gamma', 'V(A3)', 'M20', 'F20', 'unidx', 'found by', ''))
     for i, d in enumerate(ranked[:nmax]):
         c = d['cell_ref']
         flag = ''
         if d.get('equiv_of'):
-            flag = '= meme reseau que n. %d, symetrie plus basse' % d['equiv_of']
+            flag = '= same lattice as no. %d, lower symmetry' % d['equiv_of']
         if ref is not None and same_lattice(c, d['cent'], ref[0], ref[1]):
-            flag = (flag + ' ; ' if flag else '') + '<= phase du projet'
+            flag = (flag + ' ; ' if flag else '') + '<= project phase'
         L.append('%3d %-15s %8.4f %8.4f %8.4f %7.3f %7.3f %7.3f %9.2f %6.1f %6.1f %3d/%-3d  %-18s %s' % (
             i + 1, d['bravais'], c[0], c[1], c[2], c[3], c[4], c[5], d['vol'], d['M20'], d['F20'],
             d['nunidx_all'], d['nobs'], '+'.join(sorted(d['engines'])), flag))
     return '\n'.join(L)
 
 # --------------------------------------------------------------------------
-# 4b. Transmission des mailles choisies a GSAS-II (copie du projet, Unit Cells List)
+# 4b. Sending the chosen cells to GSAS-II (copy of the project, Unit Cells List)
 # --------------------------------------------------------------------------
-_IBRAV = {('cubique', 'F'): 0, ('cubique', 'I'): 1, ('cubique', 'P'): 2, ('rhomboedrique', 'R'): 3,
-          ('hexagonal', 'P'): 4, ('quadratique', 'I'): 5, ('quadratique', 'P'): 6,
-          ('orthorhombique', 'F'): 7, ('orthorhombique', 'I'): 8, ('orthorhombique', 'A'): 9,
-          ('orthorhombique', 'B'): 10, ('orthorhombique', 'C'): 11, ('orthorhombique', 'P'): 12,
-          ('monoclinique', 'I'): 13, ('monoclinique', 'A'): 14, ('monoclinique', 'C'): 15,
-          ('monoclinique', 'P'): 16, ('triclinique', 'P'): 17}
+_IBRAV = {('cubic', 'F'): 0, ('cubic', 'I'): 1, ('cubic', 'P'): 2, ('rhombohedral', 'R'): 3,
+          ('hexagonal', 'P'): 4, ('tetragonal', 'I'): 5, ('tetragonal', 'P'): 6,
+          ('orthorhombic', 'F'): 7, ('orthorhombic', 'I'): 8, ('orthorhombic', 'A'): 9,
+          ('orthorhombic', 'B'): 10, ('orthorhombic', 'C'): 11, ('orthorhombic', 'P'): 12,
+          ('monoclinic', 'I'): 13, ('monoclinic', 'A'): 14, ('monoclinic', 'C'): 15,
+          ('monoclinic', 'P'): 16, ('triclinic', 'P'): 17}
 _BRAV_SYMB = ['Fm3m', 'Im3m', 'Pm3m', 'R3-H', 'P6/mmm', 'I4/mmm', 'P4/mmm', 'Fmmm', 'Immm', 'Ammm', 'Bmmm',
               'Cmmm', 'Pmmm', 'I2/m', 'A2/m', 'C2/m', 'P2/m', 'P1']
 _BRAV_SG = ['F m 3 m', 'I m 3 m', 'P m 3 m', 'R 3 m', 'P 6/m m m', 'I 4/m m m', 'P 4/m m m', 'F m m m',
             'I m m m', 'A m m m', 'B m m m', 'C m m m', 'P m m m', 'I 2/m', 'A 2/m', 'C 2/m', 'P 2/m', 'P -1']
 
 def ask_selection(n, default=5):
-    """Demande a l'utilisateur les numeros des mailles a transmettre. Retourne une liste d'indices (base 0)."""
+    """Ask the user for the numbers of the cells to send. Returns a list of indices (0-based)."""
     if not sys.stdin.isatty():
         return []
     try:
-        txt = input("\nMailles a transmettre a GSAS-II pour verification visuelle ?\n"
-                    "  numeros separes par des virgules (ex. 1,3), 'a' = les %d premieres, Entree = aucune : "
+        txt = input("\nCells to send to GSAS-II for visual checking?\n"
+                    "  numbers separated by commas (e.g. 1,3), 'a' = the first %d, Enter = none: "
                     % min(default, n)).strip().lower()
     except (EOFError, KeyboardInterrupt):
         return []
@@ -1071,8 +1071,8 @@ def parse_selection(txt, n, default=5):
     return sel
 
 def build_unit_cells_data(old_uc, chosen, tth_max, lam):
-    """Construit le contenu de l'item 'Unit Cells List' de GSAS-II a partir des mailles choisies.
-    chosen : liste de dict avec cell_ref, system, cent, M20, nunidx20, vol, zero."""
+    """Build the content of the GSAS-II 'Unit Cells List' item from the chosen cells.
+    chosen: list of dicts with cell_ref, system, cent, M20, nunidx20, vol, zero."""
     cells = []
     for k, d in enumerate(chosen):
         c = d['cell_ref']
@@ -1085,7 +1085,7 @@ def build_unit_cells_data(old_uc, chosen, tth_max, lam):
     magcells = uc[5] if len(uc) > 5 else []
     b = chosen[0]
     ib = _IBRAV.get((b['system'], b['cent']), 17)
-    controls[1] = float(b['zero'])                   # zero affine avec la meilleure maille
+    controls[1] = float(b['zero'])                   # zero refined with the best cell
     controls[5] = _BRAV_SYMB[ib]
     controls[6:12] = [float(v) for v in b['cell_ref'][:6]]
     controls = controls[:12] + [float(b['vol']), _BRAV_SG[ib]] + list(controls[14:15] or [[]])
@@ -1099,8 +1099,8 @@ def build_index_peaks(tth, inten, lam):
     return [rows, [0.] * len(rows)]
 
 def write_cells_to_gpx(gpx, out_gpx, hist_name, chosen, tth, inten, lam, g2dir):
-    """Ecrit les mailles choisies dans la 'Unit Cells List' d'une COPIE du projet (l'original n'est pas modifie).
-    Dans GSAS-II : ouvrir la copie > Unit Cells List > cliquer sur une ligne pour superposer les raies calculees."""
+    """Write the chosen cells to the 'Unit Cells List' of a COPY of the project (the original is not changed).
+    In GSAS-II: open the copy > Unit Cells List > click a row to overlay the calculated lines."""
     if g2dir and g2dir not in sys.path:
         sys.path.insert(0, g2dir)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -1111,23 +1111,23 @@ def write_cells_to_gpx(gpx, out_gpx, hist_name, chosen, tth, inten, lam, g2dir):
         proj = G2sc.G2Project(gpx)
     hist = [h for h in proj.histograms() if h.name == hist_name]
     if not hist:
-        raise RuntimeError('histogramme introuvable dans le projet')
+        raise RuntimeError('histogram not found in the project')
     data = hist[0].data
     data['Unit Cells List'] = build_unit_cells_data(data.get('Unit Cells List'), chosen, max(tth), lam)
     ipl = data.get('Index Peak List')
-    if not ipl or not len(ipl[0]):                    # Index Peak List vide : on y copie les pics utilises
+    if not ipl or not len(ipl[0]):                    # empty Index Peak List: the used peaks are copied into it
         data['Index Peak List'] = build_index_peaks(tth, inten, lam)
     with contextlib.redirect_stdout(io.StringIO()):
         proj.save(out_gpx)
     return out_gpx
 
 # --------------------------------------------------------------------------
-# 5. Programme principal
+# 5. Main program
 # --------------------------------------------------------------------------
-_METHODS = [('conograph', 'Conograph'), ('dichotomie', 'Dichotomie'), ('treor', 'Essai-erreur'), ('gsas', 'GSAS-II')]
+_METHODS = [('conograph', 'Conograph'), ('dichotomie', 'Dichotomy'), ('treor', 'Trial-and-error'), ('gsas', 'GSAS-II native')]
 _ALIASES = {'c': 'conograph', 'cono': 'conograph', 'conograph': 'conograph',
-            'd': 'dichotomie', 'dicho': 'dichotomie', 'dichotomie': 'dichotomie', 'dicvol': 'dichotomie',
-            't': 'treor', 'treor': 'treor', 'essai': 'treor', 'essai-erreur': 'treor', 'n-treor': 'treor',
+            'd': 'dichotomie', 'dicho': 'dichotomie', 'dichotomie': 'dichotomie', 'dichotomy': 'dichotomie', 'dicvol': 'dichotomie',
+            't': 'treor', 'treor': 'treor', 'essai': 'treor', 'essai-erreur': 'treor', 'trial': 'treor', 'trial-and-error': 'treor', 'n-treor': 'treor',
             'g': 'gsas', 'gsas': 'gsas', 'gsas2': 'gsas', 'gsas-ii': 'gsas', 'svd': 'gsas'}
 
 def parse_methods(txt):
@@ -1138,17 +1138,17 @@ def parse_methods(txt):
         if t in _ALIASES and _ALIASES[t] not in out:
             out.append(_ALIASES[t])
         elif t:
-            raise ValueError("methode inconnue : '%s' (choix : c, d, t, g)" % t)
+            raise ValueError("unknown method: '%s' (choices: c, d, t, g)" % t)
     return out
 
 def ask_methods(default='c,d,t'):
     if not sys.stdin.isatty():
         return parse_methods(default)
-    print("Methodes disponibles : c = Conograph, d = dichotomie (type DICVOL), t = essai-erreur (type TREOR),\n"
-          "                       g = GSAS-II natif (lent)")
+    print("Available methods: c = Conograph, d = dichotomy (DICVOL-like), t = trial-and-error (TREOR-like),\n"
+          "                   g = native GSAS-II (slow)")
     while True:
         try:
-            txt = input("Methodes a lancer, separees par des virgules [Entree = %s] : " % default).strip()
+            txt = input("Methods to run, separated by commas [Enter = %s]: " % default).strip()
         except (EOFError, KeyboardInterrupt):
             txt = ''
         try:
@@ -1157,7 +1157,7 @@ def ask_methods(default='c,d,t'):
             print(e)
 
 def _dispatch(task):
-    """Point d'entree unique des processus paralleles."""
+    """Single entry point of the parallel processes."""
     if task[0] == 'gsas':
         ibrav, cells, dt, msg = _native_worker(task[1])
         name, system, cent, _ = _G2_BRAVAIS[ibrav]
@@ -1168,40 +1168,40 @@ def _dispatch(task):
     return engine, system, cands, dt, msg
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Recherche de maille multi-methodes a partir d'un projet GSAS-II")
-    ap.add_argument('gpx', nargs='?', help='projet GSAS-II (.gpx)')
-    ap.add_argument('--input-json', help="donnees fournies par l'interface graphique (remplace le .gpx)")
-    ap.add_argument('--json-out', help="ecrit aussi les resultats dans ce fichier JSON (pour l'interface graphique)")
-    ap.add_argument('--methods', help="methodes a lancer : c (Conograph), d (dichotomie), t (essai-erreur), "
-                                      "g (GSAS-II), ou 'all' ; ex. --methods c,d,t. Sans cette option, la question est posee.")
-    ap.add_argument('--hist', type=int, default=0, help="numero de l'histogramme PWDR (defaut 0)")
-    ap.add_argument('--maxpeaks', type=int, default=40, help='ne garder que les N premiers pics (defaut 40)')
-    ap.add_argument('--zero', type=float, default=None, help='decalage de zero en degres (defaut : celui du projet)')
-    ap.add_argument('--budget', type=float, default=90., help='duree maximale (s) de chaque recherche parallele (defaut 90)')
-    ap.add_argument('--nproc', type=int, default=0, help='nombre de processus paralleles (defaut : tous les coeurs)')
-    g = ap.add_argument_group('dichotomie et essai-erreur')
-    g.add_argument('--nlines', type=int, default=20, help='nombre de raies utilisees (defaut 20)')
-    g.add_argument('--tol', type=float, default=0.03, help='tolerance sur 2theta en degres (defaut 0.03)')
-    g.add_argument('--amax', type=float, default=25., help='parametre de maille maximal en A (defaut 25)')
-    g.add_argument('--vmax', type=float, default=4000., help='volume maximal en A3 (defaut 4000)')
+    ap = argparse.ArgumentParser(description="Unit-cell search with several methods, from a GSAS-II project")
+    ap.add_argument('gpx', nargs='?', help='GSAS-II project (.gpx)')
+    ap.add_argument('--input-json', help="data supplied by the graphical interface (replaces the .gpx)")
+    ap.add_argument('--json-out', help="also write the results to this JSON file (for the graphical interface)")
+    ap.add_argument('--methods', help="methods to run: c (Conograph), d (dichotomy), t (trial-and-error), "
+                                      "g (GSAS-II), or 'all'; e.g. --methods c,d,t. Without this option, the question is asked.")
+    ap.add_argument('--hist', type=int, default=0, help="number of the PWDR histogram (default 0)")
+    ap.add_argument('--maxpeaks', type=int, default=40, help='keep only the first N peaks (default 40)')
+    ap.add_argument('--zero', type=float, default=None, help='zero shift in degrees (default: the project value)')
+    ap.add_argument('--budget', type=float, default=90., help='maximum time (s) of each parallel search (default 90)')
+    ap.add_argument('--nproc', type=int, default=0, help='number of parallel processes (default: all cores)')
+    g = ap.add_argument_group('dichotomy and trial-and-error')
+    g.add_argument('--nlines', type=int, default=20, help='number of lines used (default 20)')
+    g.add_argument('--tol', type=float, default=0.03, help='2theta tolerance in degrees (default 0.03)')
+    g.add_argument('--amax', type=float, default=25., help='largest cell parameter in A (default 25)')
+    g.add_argument('--vmax', type=float, default=4000., help='largest volume in A3 (default 4000)')
     g.add_argument('--exhaustive', action='store_true',
-                   help="ne pas arreter les systemes de basse symetrie quand une solution existe en symetrie plus haute")
+                   help="do not stop the lower-symmetry systems when a higher-symmetry solution exists")
     g = ap.add_argument_group('Conograph')
-    g.add_argument('--conograph', help="chemin de l'executable Conograph (sinon recherche automatique)")
+    g.add_argument('--conograph', help="path of the Conograph executable (otherwise found automatically)")
     g.add_argument('--search', choices=['quick', 'regular'], default='quick',
-                   help='quick = rapide ; regular = plus pousse (basse symetrie difficile)')
-    g.add_argument('--npeaks', type=int, default=0, help='nombre de pics transmis a Conograph (defaut : automatique)')
-    g.add_argument('--threads', default='MAX', help='nombre de coeurs pour Conograph (MAX, DEFAULT ou un entier)')
-    g.add_argument('--timeout', type=int, default=900, help='duree maximale de Conograph, en secondes')
-    g.add_argument('--keep', help='dossier ou conserver les fichiers de travail de Conograph')
+                   help='quick = fast; regular = more thorough (difficult low symmetry)')
+    g.add_argument('--npeaks', type=int, default=0, help='number of peaks passed to Conograph (default: automatic)')
+    g.add_argument('--threads', default='MAX', help='number of cores for Conograph (MAX, DEFAULT or an integer)')
+    g.add_argument('--timeout', type=int, default=900, help='maximum Conograph run time, in seconds')
+    g.add_argument('--keep', help='folder where the Conograph work files are kept')
     g = ap.add_argument_group('GSAS-II')
-    g.add_argument('--gsas2', help="dossier d'installation de GSAS-II (sinon recherche automatique)")
-    g.add_argument('--npeaks-native', type=int, default=30, help='nombre de pics transmis au moteur GSAS-II (defaut 30)')
-    g.add_argument('--no-triclinic', action='store_true', help='moteur GSAS-II : ne pas chercher en triclinique')
+    g.add_argument('--gsas2', help="GSAS-II installation folder (otherwise found automatically)")
+    g.add_argument('--npeaks-native', type=int, default=30, help='number of peaks passed to the GSAS-II engine (default 30)')
+    g.add_argument('--no-triclinic', action='store_true', help='GSAS-II engine: do not search triclinic')
     g = ap.add_argument_group('sorties')
-    g.add_argument('--select', help="mailles a transmettre a GSAS-II sans poser la question (ex. 1,3 ou a) ; '' = aucune")
-    g.add_argument('--out-gpx', help='nom de la copie du projet recevant les mailles (defaut : <projet>_index.gpx)')
-    g.add_argument('--out', help='fichier texte de resultat (defaut : <projet>_index.txt)')
+    g.add_argument('--select', help="cells to send to GSAS-II without asking (e.g. 1,3 or a); '' = none")
+    g.add_argument('--out-gpx', help='name of the project copy receiving the cells (default: <project>_index.gpx)')
+    g.add_argument('--out', help='text result file (default: <project>_index.txt)')
     a = ap.parse_args(argv)
 
     if a.input_json:
@@ -1211,20 +1211,20 @@ def main(argv=None):
                  inst=dict((k, [v, v, False]) for k, v in J['inst'].items()),
                  peaks={'peaks': [[t, 0, i] for t, i in zip(J['tth'], J['inten'])]}, ipeaks=[[], []])
         phases = J.get('phases', [])
-        a.gpx = a.gpx or J.get('project', 'projet.gpx')
+        a.gpx = a.gpx or J.get('project', 'project.gpx')
         a.select = a.select if a.select is not None else ''
         a.methods = a.methods if a.methods is not None else 'c,d,t'
     elif a.gpx:
         hists, phases = read_gpx(a.gpx)
         hists = [hh for hh in hists if 'Autobkg' not in hh['name']] or hists
         if not hists:
-            sys.exit('Aucun histogramme de poudre (PWDR) dans ce projet')
+            sys.exit('No powder histogram (PWDR) in this project')
         h = hists[a.hist]
     else:
-        ap.error('indiquez un projet .gpx')
+        ap.error('give a .gpx project')
     inst = h['inst']
     if not str(inst_val(inst, 'Type', 'PXC')).startswith('P') or 'C' not in str(inst_val(inst, 'Type', 'PXC'))[2:3]:
-        sys.exit("Cette version ne traite que les donnees a longueur d'onde constante")
+        sys.exit("This version only handles constant-wavelength data")
     lam = get_wavelength(inst)
     zero = float(inst_val(inst, 'Zero', 0.)) if a.zero is None else a.zero
     tth, inten, origin = get_peaks(h)
@@ -1235,17 +1235,17 @@ def main(argv=None):
     rep = []
     def say(s=''):
         print(s); rep.append(s)
-    say('Projet      : %s' % os.path.basename(a.gpx))
-    say('Histogramme : %s' % h['name'])
-    say("Pics        : %d (%s), de %.3f a %.3f deg ; lambda = %.5f A ; zero = %.4f deg" % (
+    say('Project     : %s' % os.path.basename(a.gpx))
+    say('Histogram   : %s' % h['name'])
+    say("Peaks       : %d (%s), from %.3f to %.3f deg; lambda = %.5f A; zero = %.4f deg" % (
         len(tth), origin, tth[0], tth[-1], lam, zero))
     try:
         methods = parse_methods(a.methods) if a.methods is not None else ask_methods()
     except ValueError as e:
         sys.exit(str(e))
     if not methods:
-        sys.exit('Aucune methode choisie')
-    say('Methodes    : %s' % ', '.join(dict(_METHODS)[m] for m in methods))
+        sys.exit('No method chosen')
+    say('Methods     : %s' % ', '.join(dict(_METHODS)[m] for m in methods))
 
     ref = None
     if phases:
@@ -1254,14 +1254,14 @@ def main(argv=None):
     t_start = time.time()
     by_method = dict((m, dict(cands=[], dt=0., msgs=[], ran=False)) for m in methods)
 
-    # --- taches paralleles : dichotomie / essai-erreur (une par systeme cristallin), GSAS-II (une par reseau)
+    # --- parallel tasks: dichotomy / trial-and-error (one per crystal system), GSAS-II (one per lattice)
     opt = dict(nlines=a.nlines, tol=a.tol, amax=a.amax, vmax=a.vmax, nimp=0, budget=a.budget,
                early=not a.exhaustive)
     tasks = []
     for m in ('dichotomie', 'treor'):
         if m in methods:
             by_method[m]['ran'] = True
-            for system in _PY_SYSTEMS:                    # hautes symetries d'abord (arret anticipe)
+            for system in _PY_SYSTEMS:                    # high symmetries first (early stop)
                 tasks.append((m, (m, system, list(tth), lam, zero, opt)))
     if 'gsas' in methods:
         g2dir = find_gsas2(a.gsas2)
@@ -1272,7 +1272,7 @@ def main(argv=None):
                 tasks.append(('gsas', (g2dir, ib, list(tth[:n_nat]), list(inten[:n_nat]), lam, zero,
                                        max(3., min(a.budget, 60.) * _G2_BRAVAIS[ib][3]))))
         else:
-            by_method['gsas']['msgs'].append('installation introuvable (option --gsas2 ou variable GSAS2DIR)')
+            by_method['gsas']['msgs'].append('installation not found (--gsas2 option or GSAS2DIR variable)')
     pool = res = None
     if tasks:
         shared = multiprocessing.Array('i', 2)
@@ -1280,7 +1280,7 @@ def main(argv=None):
                                     initializer=_init_pool, initargs=(shared,))
         res = pool.map_async(_dispatch, tasks, chunksize=1)
 
-    # --- Conograph, pendant que les autres tournent
+    # --- Conograph, while the others run
     if 'conograph' in methods:
         exe = find_conograph(a.conograph)
         if exe:
@@ -1294,12 +1294,12 @@ def main(argv=None):
                     shutil.rmtree(wd, ignore_errors=True)
             except Exception as e:
                 lines = [l for l in str(e).strip().splitlines() if l.strip()]
-                by_method['conograph']['msgs'].append('echec : %s' % (lines[-1] if lines else e))
-                m = re.search(r'conserves dans (\S+?)\)', str(e))
+                by_method['conograph']['msgs'].append('failed: %s' % (lines[-1] if lines else e))
+                m = re.search(r'kept in (\S+?)\)', str(e))
                 if m:
-                    by_method['conograph']['msgs'].append('fichiers de travail : %s' % m.group(1))
+                    by_method['conograph']['msgs'].append('work files: %s' % m.group(1))
         else:
-            by_method['conograph']['msgs'].append('executable introuvable (option --conograph ou variable CONOGRAPH)')
+            by_method['conograph']['msgs'].append('executable not found (--conograph option or CONOGRAPH variable)')
 
     if res is not None:
         try:
@@ -1307,17 +1307,17 @@ def main(argv=None):
             pool.close(); pool.join()
         except multiprocessing.TimeoutError:
             pool.terminate(); out = []
-            say('Recherches paralleles interrompues (delai depasse).')
+            say('Parallel searches interrupted (time limit exceeded).')
         for kind, what, cands, dt, msg in out:
             d = by_method[kind]
             if kind in ('dichotomie', 'treor'):
                 cands = [assign_centering(c, tth, lam, zero) for c in cands]
             d['cands'] += cands
-            d['dt'] = max(d['dt'], dt)                   # taches paralleles : duree = la plus longue
+            d['dt'] = max(d['dt'], dt)                   # parallel tasks: duration = the longest
             if msg:
                 d['msgs'].append('%s : %s' % (what, msg))
 
-    # --- classement par methode, puis classement general (mailles equivalentes fusionnees)
+    # --- ranking per method, then overall ranking (equivalent cells merged)
     all_cands = []
     for m in methods:
         d = by_method[m]
@@ -1326,78 +1326,78 @@ def main(argv=None):
     if not all_cands:
         for m in methods:
             for msg in by_method[m]['msgs']:
-                say('%-12s : %s' % (dict(_METHODS)[m], msg))
-        say('\nAucune maille candidate.')
+                say('%-15s : %s' % (dict(_METHODS)[m], msg))
+        say('\nNo candidate cell.')
         if a.json_out:
             with open(a.json_out, 'w') as f:
                 json.dump(dict(report='\n'.join(rep), ranked=[], lam=lam, tth=[], inten=[], table=[]), f)
         return 1
     ranked = rank_candidates(all_cands, tth, lam, zero)
 
-    say('Duree totale : %.1f s' % (time.time() - t_start))
+    say('Total time  : %.1f s' % (time.time() - t_start))
     if phases:
-        say('Phase du projet (pour comparaison) : %s %s  %s  V=%.2f' % (
+        say('Project phase (for comparison): %s %s  %s  V=%.2f' % (
             p['name'], p['sg'], ' '.join('%.4f' % v for v in p['cell'][:6]), p['cell'][6]))
-    say('\nCOMPARAISON DES METHODES (meilleure maille de chacune)')
-    say('%-12s %6s %5s  %-15s %8s %8s %8s %7s %7s %7s %9s %6s %7s  %s' % (
-        'methode', 'duree', 'cand.', 'reseau', 'a', 'b', 'c', 'alpha', 'beta', 'gamma', 'V(A3)', 'M20', 'non-idx',
-        'rang general'))
+    say('\nCOMPARISON OF THE METHODS (best cell of each)')
+    say('%-15s %6s %5s  %-15s %8s %8s %8s %7s %7s %7s %9s %6s %7s  %s' % (
+        'method', 'time', 'cand.', 'lattice', 'a', 'b', 'c', 'alpha', 'beta', 'gamma', 'V(A3)', 'M20', 'unidx',
+        'overall rank'))
     for m in methods:
         d = by_method[m]; name = dict(_METHODS)[m]
         if not d['ranked']:
-            why = ' ; '.join(d['msgs']) if d['msgs'] else ('aucune maille trouvee' if d['ran'] else 'non lancee')
-            say('%-12s %5.1fs %5d  %s' % (name, d['dt'], 0, why))
+            why = ' ; '.join(d['msgs']) if d['msgs'] else ('no cell found' if d['ran'] else 'not run')
+            say('%-15s %5.1fs %5d  %s' % (name, d['dt'], 0, why))
             continue
         bst = d['ranked'][0]; c = bst['cell_ref']
         pos = [i for i, r in enumerate(ranked) if abs(r['vprim'] - bst['vprim']) < 0.04 * r['vprim']
                and _same_sig(r['sig'], bst['sig'])]
-        say('%-12s %5.1fs %5d  %-15s %8.4f %8.4f %8.4f %7.3f %7.3f %7.3f %9.2f %6.1f %3d/%-3d  %s' % (
+        say('%-15s %5.1fs %5d  %-15s %8.4f %8.4f %8.4f %7.3f %7.3f %7.3f %9.2f %6.1f %3d/%-3d  %s' % (
             name, d['dt'], len(d['cands']), bst['bravais'], c[0], c[1], c[2], c[3], c[4], c[5], bst['vol'],
             bst['M20'], bst['nunidx_all'], bst['nobs'], ('n. %d' % (pos[0] + 1)) if pos else '-'))
         for msg in d['msgs']:
-            say('%-12s        %s' % ('', msg))
-    say("(M20, F20 et pics non indexes sont recalcules par ce script de la meme facon pour toutes les methodes.)")
+            say('%-15s        %s' % ('', msg))
+    say("(M20, F20 and unindexed peaks are recomputed by this script in the same way for all methods.)")
 
-    say('\nCLASSEMENT GENERAL (mailles equivalentes fusionnees)')
+    say('\nOVERALL RANKING (equivalent cells merged)')
     say(format_table(ranked, 12, ref))
     best = ranked[0]
-    say('\nMeilleure proposition : %s  a=%.4f b=%.4f c=%.4f alpha=%.3f beta=%.3f gamma=%.3f  V=%.2f A3  zero=%.4f deg' % (
+    say('\nBest proposal: %s  a=%.4f b=%.4f c=%.4f alpha=%.3f beta=%.3f gamma=%.3f  V=%.2f A3  zero=%.4f deg' % (
         (best['bravais'],) + tuple(best['cell_ref']) + (best['vol'], best['zero'])))
     nran = sum(1 for m in methods if by_method[m]['ranked'])
     if len(best['engines']) > 1:
-        say('Elle est trouvee independamment par %d methodes sur %d : %s.' % (
+        say('It is found independently by %d of the %d methods: %s.' % (
             len(best['engines']), nran, ', '.join(sorted(best['engines']))))
     elif nran > 1:
-        if best['system'] == 'triclinique':
-            say("Elle n'est trouvee que par %s : c'est attendu, la dichotomie et l'essai-erreur ne cherchent pas "
-                "en triclinique." % ', '.join(best['engines']))
+        if best['system'] == 'triclinic':
+            say("It is only found by %s: this is expected, dichotomy and trial-and-error do not search "
+                "triclinic cells." % ', '.join(best['engines']))
         else:
-            say("Attention : elle n'est trouvee que par une seule methode (%s)." % ', '.join(best['engines']))
+            say("Warning: it is found by one method only (%s)." % ', '.join(best['engines']))
     others = [r for r in ranked[1:] if not r.get('equiv_of')]
     if others and others[0]['score'] > 0.6 * best['score']:
-        say("Attention : un autre reseau (n. %d) a un score proche ; verifiez les deux dans GSAS-II."
+        say("Warning: another lattice (no. %d) has a close score; check both in GSAS-II."
             % (ranked.index(others[0]) + 1))
     eq = [r for r in ranked if r.get('equiv_of') == 1 and r['M20'] >= 0.9 * best['M20']
           and r['nunidx_all'] <= best['nunidx_all']]
     if eq:
-        say("ATTENTION, pseudo-symetrie probable : le meme reseau decrit en symetrie plus basse (%s) indexe les pics "
-            "aussi bien,\nalors qu'il devrait etre moins bien note s'il etait vraiment %s. La vraie maille est "
-            "peut-etre celle de plus basse symetrie.\nLes positions de pics ne suffisent pas a trancher : comparez "
-            "les deux par un Le Bail (ou verifiez avec la maille attendue)."
+        say("WARNING, probable pseudo-symmetry: the same lattice described in a lower symmetry (%s) indexes the peaks "
+            "as well,\nwhereas it should score worse if it were really %s. The true cell may be "
+            "the lower-symmetry one.\nPeak positions alone cannot decide: compare "
+            "both with a Le Bail fit (or check against the expected cell)."
             % (', '.join('n. %d %s' % (ranked.index(r) + 1, r['bravais']) for r in eq), best['bravais']))
     if best['M20'] < 10:
-        say("Attention : M20 < 10, l'indexation n'est pas fiable (pics imprecis, impurete ou mauvais zero ?).")
+        say("Warning: M20 < 10, the indexing is not reliable (inaccurate peaks, impurity or wrong zero?).")
     un = unindexed_peaks(best['cell_ref'], best['cent'], tth, lam, best['zero'])
     if un:
-        say('Pics non indexes par la meilleure proposition (2theta, ecart a la raie la plus proche) : '
+        say('Peaks not indexed by the best proposal (2theta, distance to the nearest line): '
             + ', '.join('%.3f (%.3f)' % u for u in un))
     out = a.out or os.path.splitext(a.gpx)[0] + '_index.txt'
     try:
         with open(out, 'w') as f:
             f.write('\n'.join(rep) + '\n')
-        print('\nResultat enregistre dans : %s' % out)
+        print('\nResult saved to: %s' % out)
     except OSError as e:
-        print("\nImpossible d'ecrire %s (%s)" % (out, e))
+        print("\nCould not write %s (%s)" % (out, e))
     if a.json_out:
         keys = ('bravais', 'system', 'cent', 'M20', 'F20', 'nunidx20', 'nunidx_all', 'nobs', 'vol', 'zero')
         def _row(d):
@@ -1410,7 +1410,7 @@ def main(argv=None):
             json.dump(dict(report='\n'.join(rep), ranked=[_row(d) for d in ranked[:20]], lam=lam,
                            tth=[float(t) for t in tth], inten=[float(i) for i in inten],
                            table=format_table(ranked, 20, ref).splitlines()), f)
-    # --- validation par l'utilisateur, puis transmission a GSAS-II
+    # --- user validation, then sending to GSAS-II
     if a.select is None:
         sel = ask_selection(min(len(ranked), 12))
     else:
@@ -1418,17 +1418,17 @@ def main(argv=None):
     if sel:
         g2dir = find_gsas2(a.gsas2)
         if not g2dir:
-            print("GSAS-II introuvable (option --gsas2) : impossible d'ecrire dans le projet.")
+            print("GSAS-II not found (--gsas2 option): cannot write to the project.")
             return 0
         out_gpx = a.out_gpx or os.path.splitext(a.gpx)[0] + '_index.gpx'
         try:
             write_cells_to_gpx(a.gpx, out_gpx, h['name'], [ranked[i] for i in sel], tth, inten, lam, g2dir)
-            print("\n%d maille(s) ecrite(s) dans une copie du projet : %s" % (len(sel), out_gpx))
-            print("Dans GSAS-II : ouvrez cette copie, cliquez sur 'Unit Cells List' de l'histogramme ; chaque ligne du\n"
-                  "tableau affiche ses raies calculees sur le diagramme. Puis 'Cell Index/Refine' > 'Refine Cell' et\n"
-                  "'Make new phase' pour lancer le Le Bail. Le projet d'origine n'a pas ete modifie.")
+            print("\n%d cell(s) written to a copy of the project: %s" % (len(sel), out_gpx))
+            print("In GSAS-II: open this copy and click the 'Unit Cells List' of the histogram; each row of the\n"
+                  "table shows its calculated lines on the pattern. Then 'Cell Index/Refine' > 'Refine Cell' and\n"
+                  "'Make new phase' to start the Le Bail fit. The original project has not been changed.")
         except Exception as e:
-            print("Ecriture dans le projet impossible : %s" % e)
+            print("Could not write to the project: %s" % e)
     return 0
 
 if __name__ == '__main__':

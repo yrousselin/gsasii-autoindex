@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-'''Entree de menu GSAS-II : Export -> Entire project as -> (user) Auto-index (find unit cell)
+'''GSAS-II menu entry: Export -> Entire project as -> (user) Auto-index (find unit cell)
 
-Interface graphique du module g2_autoindex.py (recherche de maille multi-methodes).
-A placer, avec g2_autoindex.py, dans ~/.GSASII/exports/ puis redemarrer GSAS-II.
+Graphical interface of g2_autoindex.py (unit-cell search with several methods).
+Put it, together with g2_autoindex.py, in ~/.GSASII/exports/ and restart GSAS-II.
 
-Deroulement :
-  1. fenetre d'options : histogramme, methodes (Conograph, dichotomie, essai-erreur, GSAS-II natif), reglages ;
-  2. le calcul tourne dans un processus separe (GSAS-II reste utilisable, bouton d'annulation) ;
-  3. fenetre de resultats : comparaison des methodes, classement general, cases a cocher ;
-  4. les mailles cochees sont ecrites dans la "Unit Cells List" de l'histogramme du projet OUVERT
-     (rien n'est enregistre sur disque tant que vous ne sauvegardez pas le projet).
+Workflow:
+  1. options window: histogram, methods (Conograph, dichotomy, trial-and-error, native GSAS-II), settings;
+  2. the calculation runs in a separate process (GSAS-II stays usable, Cancel button);
+  3. results window: comparison of the methods, overall ranking, check boxes;
+  4. the ticked cells are written to the "Unit Cells List" of the histogram in the OPEN project
+     (nothing is saved to disk until you save the project).
 '''
 from __future__ import division, print_function
 import os
@@ -31,7 +31,7 @@ _MODULE = None
 
 
 def _engine():
-    '''Charge g2_autoindex.py (une seule fois) pour reutiliser ses fonctions.'''
+    '''Load g2_autoindex.py (once) to reuse its functions.'''
     global _MODULE
     if _MODULE is None:
         spec = importlib.util.spec_from_file_location('g2_autoindex', _SCRIPT)
@@ -42,7 +42,7 @@ def _engine():
 
 
 def _python_exe():
-    '''Python a utiliser pour le calcul : celui de GSAS-II, version "console" si elle existe.'''
+    '''Python used for the calculation: the GSAS-II one, its "console" version if it exists.'''
     for cand in (os.path.join(sys.prefix, 'bin', 'python'), os.path.join(sys.prefix, 'python.exe'), sys.executable):
         if cand and os.path.isfile(cand):
             return cand
@@ -66,7 +66,7 @@ def _save_prefs(p):
 
 
 def _plain(v):
-    '''Valeur simple (nombre ou texte) pour le JSON.'''
+    '''Plain value (number or text) for the JSON file.'''
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, (int, np.integer)):
@@ -79,15 +79,15 @@ def _plain(v):
 
 
 class OptionsDialog(wx.Dialog):
-    '''Choix de l'histogramme, des methodes et des reglages.'''
+    '''Choice of the histogram, methods and settings.'''
     def __init__(self, parent, histnames, info, prefs, cono_path):
-        wx.Dialog.__init__(self, parent, title='Recherche de maille (auto-indexation)',
+        wx.Dialog.__init__(self, parent, title='Unit-cell search (auto-indexing)',
                            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.info = info
         main = wx.BoxSizer(wx.VERTICAL)
 
         row = wx.BoxSizer(wx.HORIZONTAL)
-        row.Add(wx.StaticText(self, label='Histogramme : '), 0, wx.ALIGN_CENTER_VERTICAL)
+        row.Add(wx.StaticText(self, label='Histogram: '), 0, wx.ALIGN_CENTER_VERTICAL)
         self.hist = wx.Choice(self, choices=histnames)
         self.hist.SetSelection(0)
         self.hist.Bind(wx.EVT_CHOICE, self.OnHist)
@@ -96,12 +96,12 @@ class OptionsDialog(wx.Dialog):
         self.summary = wx.StaticText(self, label='')
         main.Add(self.summary, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
-        box = wx.StaticBoxSizer(wx.StaticBox(self, label='Methodes'), wx.VERTICAL)
+        box = wx.StaticBoxSizer(wx.StaticBox(self, label='Methods'), wx.VERTICAL)
         self.cb = {}
-        labels = [('c', 'Conograph  (tous systemes, rapide et robuste)'),
-                  ('d', 'Dichotomie, type DICVOL  (cubique a monoclinique)'),
-                  ('t', 'Essai-erreur, type TREOR  (cubique a monoclinique)'),
-                  ('g', 'GSAS-II natif  (tous systemes, lent)')]
+        labels = [('c', 'Conograph  (all crystal systems, fast and robust)'),
+                  ('d', 'Dichotomy, DICVOL-like  (cubic to monoclinic)'),
+                  ('t', 'Trial-and-error, TREOR-like  (cubic to monoclinic)'),
+                  ('g', 'Native GSAS-II  (all crystal systems, slow)')]
         chosen = prefs.get('methods', 'c,d,t').split(',')
         for key, lab in labels:
             c = wx.CheckBox(self, label=lab)
@@ -110,7 +110,7 @@ class OptionsDialog(wx.Dialog):
             box.Add(c, 0, wx.ALL, 3)
         if not cono_path:
             self.cb['c'].SetValue(False)
-            self.cb['c'].SetLabel('Conograph  (executable introuvable : indiquez son chemin ci-dessous)')
+            self.cb['c'].SetLabel('Conograph  (program not found: give its path below)')
         main.Add(box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
         grid = wx.FlexGridSizer(0, 2, 5, 8)
@@ -120,28 +120,28 @@ class OptionsDialog(wx.Dialog):
             grid.Add(wx.StaticText(self, label=label), 0, wx.ALIGN_CENTER_VERTICAL)
             grid.Add(ctrl, 1, wx.EXPAND)
         self.maxpeaks = wx.SpinCtrl(self, min=8, max=200, initial=int(prefs.get('maxpeaks', 40)))
-        add('Nombre maximal de pics utilises :', self.maxpeaks)
+        add('Maximum number of peaks used:', self.maxpeaks)
         self.zero = wx.TextCtrl(self, value='')
-        add('Decalage de zero (deg) :', self.zero)
+        add('Zero shift (deg):', self.zero)
         self.tol = wx.TextCtrl(self, value=str(prefs.get('tol', 0.03)))
-        add('Tolerance sur 2theta, dichotomie / essai-erreur (deg) :', self.tol)
+        add('2theta tolerance, dichotomy / trial-and-error (deg):', self.tol)
         self.budget = wx.SpinCtrl(self, min=10, max=3600, initial=int(prefs.get('budget', 90)))
-        add('Duree maximale de chaque recherche (s) :', self.budget)
-        self.search = wx.Choice(self, choices=['rapide (quick)', 'poussee (regular)'])
+        add('Maximum time for each search (s):', self.budget)
+        self.search = wx.Choice(self, choices=['quick', 'thorough (regular)'])
         self.search.SetSelection(1 if prefs.get('search') == 'regular' else 0)
-        add('Recherche Conograph :', self.search)
-        self.exhaustive = wx.CheckBox(self, label='chercher aussi en basse symetrie quand une solution existe plus haut')
+        add('Conograph search:', self.search)
+        self.exhaustive = wx.CheckBox(self, label='also search lower symmetries when a higher-symmetry solution exists')
         self.exhaustive.SetValue(bool(prefs.get('exhaustive', False)))
-        add('Dichotomie / essai-erreur :', self.exhaustive)
+        add('Dichotomy / trial-and-error:', self.exhaustive)
         self.cono = wx.TextCtrl(self, value=cono_path or prefs.get('conograph', ''))
-        add('Executable Conograph :', self.cono)
+        add('Conograph program:', self.cono)
         main.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
 
         btns = wx.StdDialogButtonSizer()
-        ok = wx.Button(self, wx.ID_OK, 'Lancer la recherche')
+        ok = wx.Button(self, wx.ID_OK, 'Start the search')
         ok.SetDefault()
         btns.AddButton(ok)
-        btns.AddButton(wx.Button(self, wx.ID_CANCEL, 'Annuler'))
+        btns.AddButton(wx.Button(self, wx.ID_CANCEL, 'Cancel'))
         btns.Realize()
         main.Add(btns, 0, wx.EXPAND | wx.ALL, 8)
         self.SetSizer(main)
@@ -152,7 +152,7 @@ class OptionsDialog(wx.Dialog):
 
     def OnHist(self, event):
         i = self.info[self.hist.GetSelection()]
-        self.summary.SetLabel('%d pics (%s)   lambda = %.5f A' % (i['npeaks'], i['origin'], i['lam']))
+        self.summary.SetLabel('%d peaks (%s)   lambda = %.5f A' % (i['npeaks'], i['origin'], i['lam']))
         self.zero.SetValue('%.4f' % i['zero'])
 
     def values(self):
@@ -170,13 +170,13 @@ class OptionsDialog(wx.Dialog):
 
 
 class ResultsDialog(wx.Dialog):
-    '''Comparaison des methodes + choix des mailles a transmettre.'''
+    '''Comparison of the methods + choice of the cells to send to GSAS-II.'''
     def __init__(self, parent, result):
-        wx.Dialog.__init__(self, parent, title='Recherche de maille : resultats',
+        wx.Dialog.__init__(self, parent, title='Unit-cell search: results',
                            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER | wx.MAXIMIZE_BOX)
         mono = wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
         main = wx.BoxSizer(wx.VERTICAL)
-        main.Add(wx.StaticText(self, label='Compte rendu (comparaison des methodes et classement general) :'),
+        main.Add(wx.StaticText(self, label='Report (comparison of the methods and overall ranking):'),
                  0, wx.ALL, 6)
         txt = wx.TextCtrl(self, value=result.get('report', ''),
                           style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP | wx.HSCROLL)
@@ -185,7 +185,7 @@ class ResultsDialog(wx.Dialog):
         table = result.get('table', [])
         self.rows = table[1:] if len(table) > 1 else []
         if self.rows:
-            main.Add(wx.StaticText(self, label='Cochez les mailles a envoyer dans la "Unit Cells List" de GSAS-II :'),
+            main.Add(wx.StaticText(self, label='Tick the cells to send to the GSAS-II "Unit Cells List":'),
                      0, wx.ALL, 6)
             head = wx.StaticText(self, label='   ' + table[0])
             head.SetFont(mono)
@@ -198,11 +198,11 @@ class ResultsDialog(wx.Dialog):
             self.clb = None
         btns = wx.BoxSizer(wx.HORIZONTAL)
         if self.rows:
-            send = wx.Button(self, wx.ID_OK, 'Envoyer les mailles cochees vers Unit Cells List')
+            send = wx.Button(self, wx.ID_OK, 'Send the ticked cells to Unit Cells List')
             send.SetDefault()
             btns.Add(send, 0, wx.ALL, 6)
         btns.AddStretchSpacer()
-        btns.Add(wx.Button(self, wx.ID_CANCEL, 'Fermer'), 0, wx.ALL, 6)
+        btns.Add(wx.Button(self, wx.ID_CANCEL, 'Close'), 0, wx.ALL, 6)
         main.Add(btns, 0, wx.EXPAND)
         self.SetSizer(main)
         self.SetSize((1180, 760))
@@ -215,9 +215,9 @@ class ResultsDialog(wx.Dialog):
 
 
 class ExportAutoIndex(G2fil.ExportBaseclass):
-    '''Recherche de maille multi-methodes, lancee depuis le menu Export.
+    '''Unit-cell search with several methods, started from the Export menu.
 
-    :param wx.Frame G2frame: fenetre principale de GSAS-II
+    :param wx.Frame G2frame: main GSAS-II window
     '''
     def __init__(self, G2frame):
         super(self.__class__, self).__init__(
@@ -228,13 +228,13 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
             )
         self.exporttype = ['project']
 
-    # ------------------------------------------------------------------ lecture de l'arbre
+    # ------------------------------------------------------------------ reading the data tree
     def _child(self, parent, name):
         item = G2gd.GetGPXtreeItemId(self.G2frame, parent, name)
         return item if item else None
 
     def _hist_data(self, name):
-        '''Rassemble, pour un histogramme PWDR, ce dont le moteur a besoin.'''
+        '''Collect, for a PWDR histogram, what the engine needs.'''
         G2frame = self.G2frame
         eng = _engine()
         hid = G2gd.GetGPXtreeItemId(G2frame, G2frame.root, name)
@@ -268,15 +268,15 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
             pass
         return out
 
-    # ------------------------------------------------------------------ calcul dans un processus separe
+    # ------------------------------------------------------------------ calculation in a separate process
     def _run(self, cmd, logfile):
-        '''Lance le calcul et attend sa fin en gardant l'interface vivante. Retourne False si annule.'''
+        '''Run the calculation and wait for it while keeping the interface alive. Returns False if cancelled.'''
         kw = {}
         if os.name == 'posix':
-            kw['start_new_session'] = True                # pour pouvoir arreter aussi les processus enfants
+            kw['start_new_session'] = True                # so that child processes can be stopped too
         with open(logfile, 'w') as log:
             proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
-            dlg = wx.ProgressDialog('Recherche de maille', 'Recherche en cours...\n(les methodes tournent en parallele)',
+            dlg = wx.ProgressDialog('Unit-cell search', 'Searching...\n(the methods run in parallel)',
                                     parent=self.G2frame,
                                     style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME)
             ok = True
@@ -303,7 +303,7 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
                 pass
         return ok
 
-    # ------------------------------------------------------------------ point d'entree du menu
+    # ------------------------------------------------------------------ menu entry point
     def Exporter(self, event=None):
         G2frame = self.G2frame
         try:
@@ -311,12 +311,12 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
         except Exception as exc:
             import traceback
             traceback.print_exc()
-            wx.MessageBox('Erreur dans la recherche de maille :\n%s' % exc, 'Auto-index', wx.ICON_ERROR, G2frame)
+            wx.MessageBox('Error in the unit-cell search:\n%s' % exc, 'Auto-index', wx.ICON_ERROR, G2frame)
 
     def _exporter(self):
         G2frame = self.G2frame
         if not os.path.isfile(_SCRIPT):
-            wx.MessageBox('Fichier introuvable :\n%s' % _SCRIPT, 'Auto-index', wx.ICON_ERROR, G2frame)
+            wx.MessageBox('File not found:\n%s' % _SCRIPT, 'Auto-index', wx.ICON_ERROR, G2frame)
             return
         eng = _engine()
         names = [n for n in G2gd.GetGPXtreeDataNames(G2frame, ['PWDR']) if 'Autobkg' not in n]
@@ -328,8 +328,8 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
                 problems.append('%s : %s' % (n, exc))
         names = [n for n in names if n in hd]
         if not names:
-            wx.MessageBox("Aucun histogramme de poudre avec au moins 5 pics.\n"
-                          "Faites d'abord une recherche de pics (Peak List).\n\n" + '\n'.join(problems),
+            wx.MessageBox("No powder histogram with at least 5 peaks.\n"
+                          "Run a peak search first (Peak List).\n\n" + '\n'.join(problems),
                           'Auto-index', wx.ICON_INFORMATION, G2frame)
             return
         prefs = _load_prefs()
@@ -344,13 +344,13 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
         finally:
             dlg.Destroy()
         if not v['methods']:
-            wx.MessageBox('Aucune methode cochee.', 'Auto-index', wx.ICON_INFORMATION, G2frame)
+            wx.MessageBox('No method ticked.', 'Auto-index', wx.ICON_INFORMATION, G2frame)
             return
         _save_prefs(dict((k, v[k]) for k in ('methods', 'maxpeaks', 'tol', 'budget', 'search', 'exhaustive', 'conograph')))
         name = names[v['hist']]
         d = hd[name]
         inst = d['hist']['inst']
-        project = G2frame.GSASprojectfile or 'projet.gpx'
+        project = G2frame.GSASprojectfile or 'project.gpx'
 
         wd = tempfile.mkdtemp(prefix='g2autoindex_')
         fin, fout, flog = [os.path.join(wd, f) for f in ('input.json', 'result.json', 'log.txt')]
@@ -383,12 +383,12 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
                     log = f.read()[-3000:]
             except Exception:
                 log = ''
-            wx.MessageBox("Le calcul n'a pas produit de resultat.\n\n" + log, 'Auto-index', wx.ICON_ERROR, G2frame)
+            wx.MessageBox("The calculation produced no result.\n\n" + log, 'Auto-index', wx.ICON_ERROR, G2frame)
             return
         with open(fout) as f:
             result = json.load(f)
 
-        # compte rendu enregistre a cote du projet, comme en ligne de commande
+        # report saved next to the project, as from the command line
         try:
             if G2frame.GSASprojectfile:
                 with open(os.path.splitext(G2frame.GSASprojectfile)[0] + '_index.txt', 'w') as f:
@@ -409,7 +409,7 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
         hid = d['hid']
         uc_id = self._child(hid, 'Unit Cells List')
         if not uc_id:
-            wx.MessageBox("Item 'Unit Cells List' introuvable pour cet histogramme.", 'Auto-index', wx.ICON_ERROR, G2frame)
+            wx.MessageBox("'Unit Cells List' item not found for this histogram.", 'Auto-index', wx.ICON_ERROR, G2frame)
             return
         old = G2frame.GPXtree.GetItemPyData(uc_id)
         new = eng.build_unit_cells_data(old, chosen, max(result['tth']), result['lam'])
@@ -419,14 +419,14 @@ class ExportAutoIndex(G2fil.ExportBaseclass):
             ipl = G2frame.GPXtree.GetItemPyData(ip_id)
             if not ipl or not len(ipl[0]):
                 G2frame.GPXtree.SetItemPyData(ip_id, eng.build_index_peaks(result['tth'], result['inten'], result['lam']))
-        # affiche la Unit Cells List (on passe par l'histogramme pour forcer le rafraichissement)
+        # show the Unit Cells List (going through the histogram forces a refresh)
         try:
             G2frame.GPXtree.SelectItem(hid)
             wx.CallAfter(G2frame.GPXtree.SelectItem, uc_id)
         except Exception:
             pass
-        wx.MessageBox("%d maille(s) ajoutee(s) a la 'Unit Cells List'.\n\n"
-                      "Cliquez sur une ligne du tableau pour superposer ses raies calculees au diagramme,\n"
-                      "puis utilisez 'Cell Index/Refine' > 'Refine Cell' et 'Make new phase'.\n\n"
-                      "Le projet n'est pas enregistre automatiquement." % len(chosen),
+        wx.MessageBox("%d cell(s) added to the 'Unit Cells List'.\n\n"
+                      "Click a row of the table to overlay its calculated lines on the pattern,\n"
+                      "then use 'Cell Index/Refine' > 'Refine Cell' and 'Make new phase'.\n\n"
+                      "The project is not saved automatically." % len(chosen),
                       'Auto-index', wx.ICON_INFORMATION, G2frame)

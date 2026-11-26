@@ -23,7 +23,8 @@ C'est la première étape d'une chaîne simple :
 - Affine chaque maille candidate sur les pics, puis recalcule **M20 et F20 de la même façon pour toutes les méthodes**. Leurs solutions peuvent donc être comparées équitablement.
 - Affiche un compte rendu avec la comparaison des méthodes et un classement général. Vous cochez les mailles à garder.
 - Écrit les mailles cochées dans la **Unit Cells List** du projet ouvert. Rien n'est enregistré sur le disque tant que vous ne sauvegardez pas le projet.
-- Le calcul tourne dans un processus séparé : GSAS-II reste utilisable, et un bouton **Annuler** arrête la recherche.
+- Le calcul tourne dans un processus séparé : GSAS-II reste utilisable, et un bouton **Cancel** (annuler) arrête la recherche.
+- La fenêtre et le compte rendu sont en anglais.
 
 Les moteurs « dichotomie » et « essai-erreur » sont des réécritures du principe de DICVOL et de TREOR, **pas les programmes originaux**.
 
@@ -55,7 +56,7 @@ Sans Conograph, les trois autres méthodes fonctionnent quand même.
 
 1. Téléchargez Conograph depuis la [page de téléchargement de Z-Code](https://z-code-software.com/downloads/) et décompressez-le dans le dossier de votre choix. On peut aussi le compiler à partir de son code source.
 2. Notez le chemin complet de la version **en ligne de commande** de Conograph. Sous Windows, l'installeur de Z-Code fournit plusieurs `.exe` : utilisez **`Conograph CUI.exe`** (par défaut `C:\Program Files (x86)\Conograph\Conograph CUI.exe`, trouvé automatiquement), et non `Conograph GUI.exe` ni `PeakSearch CUI.exe`.
-3. L'extension le trouve toute seule s'il est dans le chemin du système ou si la variable d'environnement `CONOGRAPH` pointe vers lui. Sinon, indiquez son chemin la première fois dans le champ **Exécutable Conograph** de la fenêtre. Il est mémorisé ensuite.
+3. L'extension le trouve toute seule s'il est dans le chemin du système ou si la variable d'environnement `CONOGRAPH` pointe vers lui. Sinon, indiquez son chemin la première fois dans le champ **Conograph program** de la fenêtre. Il est mémorisé ensuite.
 
 ### Étape 3 : redémarrer GSAS-II
 
@@ -68,8 +69,8 @@ Sans Conograph, les trois autres méthodes fonctionnent quand même.
    - décalage de zéro ;
    - tolérance sur 2θ ;
    - durée maximale de chaque recherche ;
-   - recherche Conograph rapide ou poussée.
-4. Validez. Les méthodes tournent en parallèle ; vous pouvez annuler à tout moment.
+   - recherche Conograph rapide (*quick*) ou poussée (*thorough*).
+4. Cliquez sur **Start the search** (lancer la recherche). Les méthodes tournent en parallèle ; vous pouvez annuler à tout moment.
 5. Lisez le compte rendu, cochez les mailles à garder et validez. Elles apparaissent dans la **Unit Cells List** de l'histogramme.
 6. Enregistrez le projet.
 
@@ -86,7 +87,7 @@ python g2_autoindex.py --help                            # toutes les options
 
 - Les moteurs dichotomie et essai-erreur ne traitent pas le triclinique. Utilisez Conograph ou GSAS-II dans ce cas.
 - L'indexation dépend de la qualité des positions de pics. Des raies d'impureté, ou trop peu de raies, peuvent donner des solutions fausses ou aucune solution. Vérifiez toujours la maille proposée, par exemple par un affinement de Le Bail.
-- Développé et utilisé sur macOS. Windows devrait fonctionner, mais n'a pas encore été testé. Vos retours sont les bienvenus.
+- Développé sur macOS et testé sous Windows (avec `Conograph CUI.exe`). Vos retours sont les bienvenus.
 
 ## Crédits et références
 
