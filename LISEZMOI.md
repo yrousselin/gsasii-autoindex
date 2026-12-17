@@ -1,5 +1,7 @@
 # Indexation automatique (recherche de maille) multi-méthodes pour GSAS-II
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25333665.svg)](https://doi.org/10.5281/zenodo.25333665)
+
 *[English version: README.md](README.md)*
 
 Extension pour **GSAS-II** qui cherche la **maille d'un diagramme de poudre** en lançant plusieurs méthodes d'indexation côte à côte. Elle compare leurs solutions avec les mêmes figures de mérite, puis envoie les mailles que vous choisissez dans la *Unit Cells List* de votre projet.
@@ -88,6 +90,15 @@ python g2_autoindex.py --help                            # toutes les options
 - Les moteurs dichotomie et essai-erreur ne traitent pas le triclinique. Utilisez Conograph ou GSAS-II dans ce cas.
 - L'indexation dépend de la qualité des positions de pics. Des raies d'impureté, ou trop peu de raies, peuvent donner des solutions fausses ou aucune solution. Vérifiez toujours la maille proposée, par exemple par un affinement de Le Bail.
 - Développé sur macOS et testé sous Windows (avec `Conograph CUI.exe`). Vos retours sont les bienvenus.
+
+
+## Comment citer
+
+Si vous utilisez cet outil dans vos travaux, merci de le citer :
+
+> Rousselin, Y. (2026). *Auto-indexing (unit-cell search) with several methods for GSAS-II* (version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25333665
+
+Ce DOI renvoie toujours vers la dernière version ; chaque version a aussi son propre DOI sur Zenodo. Le bouton **Cite this repository** de GitHub donne la même référence aux formats APA et BibTeX.
 
 ## Crédits et références
 

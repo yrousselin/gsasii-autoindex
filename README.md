@@ -1,5 +1,7 @@
 # Auto-indexing (unit-cell search) with several methods for GSAS-II
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25333665.svg)](https://doi.org/10.5281/zenodo.25333665)
+
 *[Version française : LISEZMOI.md](LISEZMOI.md)*
 
 A plugin for **GSAS-II** that looks for the **unit cell of a powder pattern** by running several indexing methods side by side. It compares their solutions with the same figures of merit, and sends the cells you choose to the *Unit Cells List* of your project.
@@ -87,6 +89,15 @@ python g2_autoindex.py --help                            # all options
 - The dichotomy and trial-and-error engines do not handle triclinic cells. Use Conograph or GSAS-II for those.
 - Indexing depends on the quality of the peak positions. Impurity lines, or too few lines, can give wrong or no solutions. Always check the proposed cell, for example by a Le Bail fit.
 - Developed on macOS and tested on Windows (with `Conograph CUI.exe`). Feedback is welcome.
+
+
+## How to cite
+
+If you use this tool in your work, please cite it:
+
+> Rousselin, Y. (2026). *Auto-indexing (unit-cell search) with several methods for GSAS-II* (version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25333665
+
+This DOI always points to the latest version; each release also has its own DOI on Zenodo. The **Cite this repository** button on GitHub gives the same reference in APA and BibTeX formats.
 
 ## Credits and references
 
