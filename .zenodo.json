@@ -1,0 +1,32 @@
+{
+  "title": "Auto-indexing (unit-cell search) with several methods for GSAS-II",
+  "upload_type": "software",
+  "description": "GSAS-II plugin that searches for the unit cell of a powder diffraction pattern by running several indexing methods side by side (Conograph, dichotomy, trial-and-error, native GSAS-II), compares them with the same figures of merit (M20, F20) and sends the chosen cells to the GSAS-II Unit Cells List.",
+  "version": "1.0.0",
+  "creators": [
+    {
+      "name": "Rousselin, Yoann",
+      "orcid": "0000-0002-6702-1303",
+      "affiliation": "Institut de Chimie Moléculaire de l'Université de Bourgogne (ICMUB, UMR 6302 CNRS), Université Bourgogne Europe, Dijon, France"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "crystallography",
+    "powder diffraction",
+    "indexing",
+    "unit cell",
+    "GSAS-II",
+    "Conograph",
+    "Python"
+  ],
+  "access_right": "open",
+  "language": "eng",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/yrousselin/gsasii-autoindex",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

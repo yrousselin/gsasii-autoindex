@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "Auto-indexing (unit-cell search) with several methods for GSAS-II"
+abstract: "GSAS-II plugin that searches for the unit cell of a powder diffraction pattern by running several indexing methods side by side (Conograph, dichotomy, trial-and-error, native GSAS-II), compares them with the same figures of merit (M20, F20) and sends the chosen cells to the GSAS-II Unit Cells List."
+authors:
+  - family-names: Rousselin
+    given-names: Yoann
+    orcid: "https://orcid.org/0000-0002-6702-1303"
+    affiliation: "Institut de Chimie Moléculaire de l'Université de Bourgogne (ICMUB, UMR 6302 CNRS), Université Bourgogne Europe, Dijon, France"
+version: "1.0.0"
+date-released: "2026-12-17"
+license: MIT
+repository-code: "https://github.com/yrousselin/gsasii-autoindex"
+keywords:
+  - "crystallography"
+  - "powder diffraction"
+  - "indexing"
+  - "unit cell"
+  - "GSAS-II"
+  - "Conograph"
+  - "Python"
